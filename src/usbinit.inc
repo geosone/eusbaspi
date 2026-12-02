@@ -776,21 +776,26 @@ uhci_port:
         add     dx, dx
         add     dx, UHCI_PORTSC
         call    uhci_port_addr
-        in      ax, dx
         cmp     byte [eh_handed], 0     ; /V after a handover: the port
         je      .st                     ; status (devices the companion
-        cmp     byte [opt_verbose], 0   ; did not find)
-        je      .st
-        call    uhci_port_msg
-        mov     si, msg_status
-        call    print
-        call    print_hex16
-        mov     si, msg_crlf
-        call    print
+        call    .stat                   ; did not find)
+        test    al, UP_CCS
+        jnz     .st
+        test    al, 30h                 ; D+ or D- up: a device the VIA
+        jz      .st                     ; companion does not report yet
+        mov     cx, 18                  ; (CSC but no CCS): wait <= 1 s,
+.wcc:   push    cx                      ; then reset the port anyway
+        mov     bx, 1
+        call    delay_ticks
+        pop     cx
         in      ax, dx
-.st:    test    al, UP_CCS
+        test    al, UP_CCS
+        loopz   .wcc
+        jmp     .reset
+.st:    in      ax, dx
+        test    al, UP_CCS
         jz      .out
-        mov     ax, UP_PR               ; reset >= 50 ms
+.reset: mov     ax, UP_PR               ; reset >= 50 ms
         out     dx, ax
         mov     bx, 1
         call    delay_ticks
@@ -799,7 +804,7 @@ uhci_port:
         mov     cx, 10                  ; enable, until it sticks
 .en:    in      ax, dx
         test    al, UP_CCS
-        jz      .out
+        jz      .fail
         mov     ax, UP_PE | UP_CSC | UP_PEC
         out     dx, ax
         push    cx
@@ -810,8 +815,9 @@ uhci_port:
         test    al, UP_PE
         jnz     .on
         loop    .en
-        cmp     byte [opt_verbose], 0
+.fail:  cmp     byte [opt_verbose], 0   ; /V: the status once more
         je      .out
+        call    .stat
         call    uhci_port_msg
         mov     si, msg_no_enable
         jmp     print
@@ -822,6 +828,18 @@ uhci_port:
 .speed: mov     [init_speed], cl
         call    usb_enum_device
 .out:   ret
+; /V: "    port n: UHCI status xxxx"; AX = the status, keeps DX
+.stat:  in      ax, dx
+        cmp     byte [opt_verbose], 0
+        je      .sret
+        call    uhci_port_msg
+        mov     si, msg_status
+        call    print
+        call    print_hex16
+        mov     si, msg_crlf
+        call    print
+        in      ax, dx
+.sret:  ret
 
 ; "    port n" (UHCI ports: the controller's own numbers 0 and 1); keeps AX, DX
 uhci_port_msg:
