@@ -82,6 +82,19 @@ hot_npend       db      0
 hot_pend_hc     times HOT_MAXPEND db 0
 hot_pend_port   times HOT_MAXPEND db 0
 
+; after the scan at INIT: the connect changes it left are forgotten.  On
+; some controllers (VIA and AMD EHCI, xHCI, with a hub) the port reset sets
+; that change again, and the first hot_poll (ASPIDSK's scan) took the
+; devices for unplugged and plugged in and enumerated them anew
+hot_settle:
+        mov     byte [hot_quiet], 1
+        mov     dword [hot_last], 0FFFF0000h    ; not rate limited now
+        call    hot_poll
+        mov     byte [hot_quiet], 0
+        ret
+
+hot_quiet       db      0
+
 ; root port [init_port] of controller [init_hc]: remove what went away,
 ; remember the port if something is connected now
 hot_check_port:
@@ -89,6 +102,8 @@ hot_check_port:
         call    hc_select
         call    hot_csc
         jnc     .out                    ; nothing changed
+        cmp     byte [hot_quiet], 0     ; hot_settle: only cleared
+        jne     .out
         push    ax
         call    hot_remove_port         ; whatever was there is gone
         pop     ax

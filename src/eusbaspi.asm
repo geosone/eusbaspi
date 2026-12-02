@@ -31,6 +31,12 @@
 ; registers; UHCI works without it.
 ;=============================================================================
 %define USB_BUILD
+; test builds: -DE9LOG copies the driver's messages to port E9h (the QEMU
+; debug console), -DTRACE adds every ASPI request and -DTRACE87 the INT 15h
+; AH=87h moves (both with E9LOG; together they no longer fit in 64 KB)
+%ifdef TRACE87
+%define TRACE
+%endif
 
         cpu     386
         bits    16
@@ -421,14 +427,14 @@ bios_move:
         mov     cx, 2                   ; two words
         mov     ah, 87h
         int     15h
-%ifdef E9LOG
+%ifdef TRACE87
         call    trace_87
 %endif
         pop     es
         popad
         ret
 
-%ifdef E9LOG
+%ifdef TRACE87
 ; after INT 15h AH=87h: the first 32 moves, then every failed one, as
 ;   87 n=<count> s=<source> d=<destin> r=<AH> c=<CF>
 trace_87:
@@ -734,7 +740,7 @@ aspi_entry:
         mov     al, [es:si+SRB_HaId]
         cmp     al, [prev_count]
         jae     .ours
-%ifdef E9LOG
+%ifdef TRACE
         call    trace_in
 %endif
         push    es
@@ -748,7 +754,7 @@ aspi_entry:
         jne     .fwd_done
         inc     byte [es:si+HA_Count]   ; count our adapter as well
 .fwd_done:
-%ifdef E9LOG
+%ifdef TRACE
         mov     [srb_ptr], si
         mov     [srb_ptr+2], es
         call    trace_out
@@ -812,11 +818,11 @@ aspi_entry:
         mov     byte [a20_fixed], 1
 
 .go:
-%ifdef E9LOG
+%ifdef TRACE
         call    trace_in
 %endif
         call    aspi_dispatch
-%ifdef E9LOG
+%ifdef TRACE
         call    trace_out
 %endif
 
@@ -848,7 +854,7 @@ aspi_entry:
 ;   > c=<cmd> h=<ha> t=<target> [op=<cdb0> n=<cdblen> f=<flags> l=<buflen>]
 ;   < s=<status> [ha=<hastat> ts=<targstat> sk=<sense key>]
 ;-----------------------------------------------------------------------------
-%ifdef E9LOG
+%ifdef TRACE
 trace_in:
         push    ax
         push    si
@@ -2606,6 +2612,9 @@ init:
         loop    .slot
 .noslots:
         call    usb_scan
+        cmp     byte [hot_slots], 0
+        je      .scanned
+        call    hot_settle              ; /H: changes the scan itself made
 .scanned:
         cmp     byte [dev_count], 0
         jne     .found
@@ -2951,7 +2960,8 @@ find_prev_manager:
         jc      .none
         cmp     dword [prev_entry], 0
         je      .none
-        mov     di, prev_srb            ; host adapter inquiry, adapter 0
+        mov     di, [bounce_ptr]        ; host adapter inquiry, adapter 0
+        mov     bx, di                  ; (in the bounce page, free now)
         mov     cx, 64
         xor     al, al
         push    es
@@ -2960,16 +2970,17 @@ find_prev_manager:
         rep     stosb
         pop     es
         push    cs
-        push    word prev_srb
+        push    bx
         call    far [prev_entry]
         add     sp, 4
+        mov     bx, [bounce_ptr]
         mov     cx, 0FFFFh              ; managers that complete later
-.wait:  cmp     byte [prev_srb+SRB_Status], SS_PENDING
+.wait:  cmp     byte [bx+SRB_Status], SS_PENDING
         jne     .done
         loop    .wait
-.done:  cmp     byte [prev_srb+SRB_Status], SS_COMP
+.done:  cmp     byte [bx+SRB_Status], SS_COMP
         jne     .bad
-        mov     al, [prev_srb+HA_Count]
+        mov     al, [bx+HA_Count]
         or      al, al
         jz      .bad
         mov     [prev_count], al
@@ -2978,7 +2989,7 @@ find_prev_manager:
         mov     si, msg_chain1
         call    print
         mov     cx, 16
-        mov     si, prev_srb+HA_ManagerId
+        lea     si, [bx+HA_ManagerId]
 .name:  lodsb
         call    putc
         loop    .name
@@ -2998,5 +3009,4 @@ find_prev_manager:
         ret
 
 prev_name       db      'SCSIMGR$', 0
-prev_srb        times 64 db 0
 

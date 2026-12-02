@@ -745,6 +745,10 @@ uhci_init:
         mov     ax, UC_RS | UC_CF | UC_MAXP
         out     dx, ax
         mov     bx, 1
+        cmp     byte [eh_handed], 0     ; EHCI handed devices over: give
+        je      .settle                 ; the ports time to see them
+        mov     bx, 4
+.settle:
         call    delay_ticks
 
         mov     cl, 2
@@ -773,7 +777,18 @@ uhci_port:
         add     dx, UHCI_PORTSC
         call    uhci_port_addr
         in      ax, dx
-        test    al, UP_CCS
+        cmp     byte [eh_handed], 0     ; /V after a handover: the port
+        je      .st                     ; status (devices the companion
+        cmp     byte [opt_verbose], 0   ; did not find)
+        je      .st
+        call    uhci_port_msg
+        mov     si, msg_status
+        call    print
+        call    print_hex16
+        mov     si, msg_crlf
+        call    print
+        in      ax, dx
+.st:    test    al, UP_CCS
         jz      .out
         mov     ax, UP_PR               ; reset >= 50 ms
         out     dx, ax
@@ -795,7 +810,11 @@ uhci_port:
         test    al, UP_PE
         jnz     .on
         loop    .en
-        jmp     .out
+        cmp     byte [opt_verbose], 0
+        je      .out
+        call    uhci_port_msg
+        mov     si, msg_no_enable
+        jmp     print
 .on:    xor     cl, cl                  ; full speed
         test    ax, UP_LSDA
         jz      .speed
@@ -803,6 +822,18 @@ uhci_port:
 .speed: mov     [init_speed], cl
         call    usb_enum_device
 .out:   ret
+
+; "    port n" (UHCI ports: the controller's own numbers 0 and 1); keeps AX, DX
+uhci_port_msg:
+        push    ax
+        push    dx
+        mov     si, msg_usbport
+        call    print
+        mov     ax, [init_port]
+        call    print_dec
+        pop     dx
+        pop     ax
+        ret
 
 ;-----------------------------------------------------------------------------
 ; xHCI: BIOS handoff, reset, scratchpads (XMS), rings, start, ports.
@@ -2181,6 +2212,7 @@ ehci_port:
         call    usb_enum_device
 .out:   ret
 .release:
+        mov     byte [eh_handed], 1
         mov     ax, [port_reg]
         call    reg_rd
         and     eax, ~EP_RWC
@@ -2600,6 +2632,7 @@ usb_enum_device:
         jne     .hidfail
         call    hid_setup               ; boot protocol, no idle reports
         call    xhci_config_hid         ; xHCI: its interrupt endpoints
+        call    hid_reuse               ; the same functions enumerated again
         mov     al, [hid_new]
         add     [hid_count], al
         call    usbd_take               ; entry BX stays in use
@@ -2726,6 +2759,98 @@ find_hid_functions:
 .end:   pop     bx
         cmp     byte [hid_new], 1
         ret                             ; CF: none (0 < 1)
+
+; New functions of device BX (hid_count .. + hid_new - 1) that a device
+; which is gone had (the same interface, vendor and product; its entry no
+; longer used, or this entry again): enumerated anew after /H saw a change
+; on its root port (a hub's port reset sets that change again on some
+; controllers), or plugged in again.  They take the old function's number,
+; so the list does not grow (each key came twice through USBHID) and a
+; client keeps the number; the old pipe is stopped, and whether its queue
+; head is in the schedule is kept.
+hid_reuse:
+        pusha
+        mov     [hr_dev], bl
+        movzx   di, byte [hid_count]    ; DI: a new one
+.n:     mov     al, [hid_count]
+        add     al, [hid_new]
+        movzx   bp, al                  ; BP: end of the new ones
+        cmp     di, bp
+        jae     .out
+        xor     si, si                  ; SI: an old one
+.o:     movzx   ax, byte [hid_count]
+        cmp     si, ax
+        jae     .keep
+        mov     al, [hidf_iface+si]
+        cmp     al, [hidf_iface+di]
+        jne     .on
+        mov     bx, si
+        add     bx, bx
+        mov     ax, [hidf_vid+bx]
+        mov     dx, [hidf_pid+bx]
+        mov     bx, di
+        add     bx, bx
+        cmp     ax, [hidf_vid+bx]
+        jne     .on
+        cmp     dx, [hidf_pid+bx]
+        jne     .on
+        movzx   bx, byte [hidf_dev+si]
+        mov     al, [usbd_hc+bx]        ; on the same controller (its QH
+        push    bx                      ; is in that one's schedule)
+        movzx   bx, byte [hr_dev]
+        cmp     al, [usbd_hc+bx]
+        pop     bx
+        jne     .on
+        cmp     bl, [hr_dev]
+        je      .take
+        cmp     byte [usbd_used+bx], 0
+        jne     .on
+.take:  mov     al, [hidf_lnk+si]
+        xchg    si, di                  ; the new one over the old one
+        call    hid_copy
+        xchg    si, di
+        mov     [hidf_lnk+si], al
+        mov     byte [hidf_run+si], 0
+        lea     si, [bp-1]              ; the last new one into its place
+        call    hid_copy
+        dec     byte [hid_new]
+        jmp     .n
+.on:    inc     si
+        jmp     .o
+.keep:  inc     di
+        jmp     .n
+.out:   popa
+        ret
+
+; HID function SI copied to DI (all its fields); keeps all registers
+hid_copy:
+        pusha
+        mov     bx, hid_barr
+.b:     mov     bp, [bx]
+        mov     al, [ds:bp+si]
+        mov     [ds:bp+di], al
+        inc     bx
+        inc     bx
+        cmp     bx, hid_warr
+        jb      .b
+        add     si, si
+        add     di, di
+.w:     mov     bp, [bx]
+        mov     ax, [ds:bp+si]
+        mov     [ds:bp+di], ax
+        inc     bx
+        inc     bx
+        cmp     bx, hid_wend
+        jb      .w
+        popa
+        ret
+
+hr_dev          db      0
+hid_barr        dw      hidf_dev, hidf_iface, hidf_sub, hidf_proto, hidf_ep
+                dw      hidf_ival, hidf_tog, hidf_run, hidf_lnk, hidf_ring
+                dw      hidf_dci, hidf_xq, hidf_xcc
+hid_warr        dw      hidf_mps, hidf_vid, hidf_pid, hidf_xres
+hid_wend:
 
 ; the new HID functions of device BX: SET_PROTOCOL(boot) for boot devices,
 ; SET_IDLE(0) (reports only on changes); stalls are ignored
@@ -3039,6 +3164,9 @@ msg_hc_at       db      'controller ', 0
 msg_hc_later    db      ' (not supported yet)', 13, 10, 0
 msg_hc_dead     db      '    controller does not respond', 13, 10, 0
 msg_usbport     db      '    port ', 0
+msg_status      db      ': UHCI status ', 0
+msg_no_enable   db      ': device does not enable', 13, 10, 0
+eh_handed       db      0               ; EHCI gave a device to a companion
 msg_vidpid      db      ': USB device ', 0
 msg_usb_other   db      ' is not a bulk-only mass storage device', 13, 10, 0
 msg_usb_hid     db      ' is a HID device (for USBHID.SYS)', 13, 10, 0

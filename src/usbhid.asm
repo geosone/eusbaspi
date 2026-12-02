@@ -153,6 +153,7 @@ int08:
         push    si
         call    far [api]
         pop     si
+        call    restart
         cmp     al, 1
         jne     .next
         cmp     cx, 3                   ; boot report: buttons, X, Y (, wheel)
@@ -170,6 +171,22 @@ int08:
         popad
         mov     byte [cs:busy], 0
 .ret:   iret
+
+; after a poll of function BL: a pipe that stalled (AL 3) or is not
+; running (AL 5: EUSBASPI enumerated its device again, /H) is started
+; again; AL stays
+restart:
+        cmp     al, 3
+        je      .go
+        cmp     al, 5
+        jne     .ret
+.go:    push    ax
+        push    si
+        mov     ah, 3
+        call    far [api]
+        pop     si
+        pop     ax
+.ret:   ret
 
 ; the boot report in rbuf -> PS/2 packet -> handler
 report:
@@ -283,6 +300,7 @@ kbd_tick:
         push    si
         call    far [api]
         pop     si
+        call    restart
         cmp     al, 1
         jne     .next
         push    si
