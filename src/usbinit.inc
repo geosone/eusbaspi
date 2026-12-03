@@ -671,7 +671,9 @@ uhci_init:
         call    uhci_port_addr
         xor     ax, ax
         out     dx, ax
-        mov     ax, UC_GRESET           ; global reset
+        cmp     byte [eh_handed], 0     ; after a handover no global reset
+        jne     .hcr                    ; (as Linux): the bus reset loses
+        mov     ax, UC_GRESET           ; the VIA companion's connect
         out     dx, ax
         mov     bx, 1
         call    delay_ticks
@@ -679,7 +681,7 @@ uhci_init:
         out     dx, ax
         mov     bx, 1
         call    delay_ticks
-        mov     ax, UC_HCRESET
+.hcr:   mov     ax, UC_HCRESET
         out     dx, ax
         mov     cx, 20
 .rst:   mov     bx, 1
@@ -783,14 +785,17 @@ uhci_port:
         jnz     .st
         test    al, 30h                 ; D+ or D- up: a device the VIA
         jz      .st                     ; companion does not report yet
-        mov     cx, 18                  ; (CSC but no CCS): wait <= 1 s,
-.wcc:   push    cx                      ; then reset the port anyway
+        mov     ax, UP_CSC | UP_PEC     ; (CSC but no CCS): clear the
+        out     dx, ax                  ; changes, wait <= 1 s, then
+        mov     cx, 18                  ; reset and enable the port anyway
+.wcc:   push    cx
         mov     bx, 1
         call    delay_ticks
         pop     cx
         in      ax, dx
         test    al, UP_CCS
         loopz   .wcc
+        call    .stat
         jmp     .reset
 .st:    in      ax, dx
         test    al, UP_CCS
@@ -802,10 +807,7 @@ uhci_port:
         xor     ax, ax
         out     dx, ax
         mov     cx, 10                  ; enable, until it sticks
-.en:    in      ax, dx
-        test    al, UP_CCS
-        jz      .fail
-        mov     ax, UP_PE | UP_CSC | UP_PEC
+.en:    mov     ax, UP_PE | UP_CSC | UP_PEC     ; as Linux: whatever CCS
         out     dx, ax
         push    cx
         mov     bx, 1
