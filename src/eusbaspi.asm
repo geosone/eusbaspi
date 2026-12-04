@@ -2346,6 +2346,18 @@ print_dev:
         call    print
         mov     si, id_model            ; trimmed model string
         call    print_trim
+%ifdef USB_BUILD
+        cmp     byte [dev_trans+bx], TR_USB
+        jne     .nospd
+        mov     di, bx                  ; the link speed of the USB device,
+        add     di, di                  ;   the same for all its LUNs
+        movzx   si, byte [dev_port+di]
+        movzx   si, byte [usbd_speed+si]
+        imul    si, si, 6
+        add     si, msg_speed
+        call    print
+.nospd:
+%endif
         mov     si, msg_open
         call    print
         mov     al, [dev_type+bx]
@@ -2520,6 +2532,9 @@ msg_colon       db      ': ', 0
 msg_lun         db      ':Lun ', 0
 msg_ide         db      '  IDE ', 0
 msg_usb_port    db      '  USB port ', 0
+%ifdef USB_BUILD
+msg_speed       db      ' [FS]', 0, ' [LS]', 0, ' [HS]', 0, ' [SS]', 0 ; usbd_speed
+%endif
 msg_chain1      db      'Chained to ASPI manager "', 0
 msg_chain2      db      '", ', 0
 msg_chain3      db      ' adapter(s); this is host adapter ', 0
