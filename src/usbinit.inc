@@ -1814,14 +1814,21 @@ xhci_drop_dev:
 ; enumerate what is behind them.  Hubs are only looked at during init:
 ; devices plugged in later are not seen.
 usb_hub_scan:
-        cmp     byte [usbd_speed+bx], 3 ; USB 3 hubs: not yet
-        jae     .out
         cmp     byte [usbd_tier+bx], 4  ; at most 5 tiers of hubs
         ja      .out
-        mov     ax, 06A0h               ; hub descriptor
-        mov     dx, 2900h
-        xor     cx, cx
+        mov     dx, 2900h               ; hub descriptor
         mov     si, 9
+        cmp     byte [usbd_speed+bx], 3
+        jb      .desc
+        mov     ax, 0C20h               ; super speed hub: SET_HUB_DEPTH
+        movzx   dx, byte [usbd_tier+bx] ;   (its tier: 0 on a root port)
+        xor     cx, cx
+        xor     si, si
+        call    usb_control
+        mov     dx, 2A00h               ; and its own hub descriptor
+        mov     si, 12
+.desc:  mov     ax, 06A0h
+        xor     cx, cx
         call    usb_control
         cmp     al, US_OK
         jne     .out
@@ -1835,10 +1842,10 @@ usb_hub_scan:
         shr     al, 5
         and     al, 3
         mov     [hub_ttt], al
-        call    is_xhci                 ; xHCI: high speed hubs get their
-        jne     .power                  ; TT described in the slot
-        cmp     byte [usbd_speed+bx], 2
-        jne     .power
+        call    is_xhci                 ; xHCI: high and super speed hubs
+        jne     .power                  ; are described in the slot (ports,
+        cmp     byte [usbd_speed+bx], 2 ; TT of a high speed one)
+        jb      .power
         call    xhci_hub_slot
 .power: mov     cl, 1                   ; power on all ports
 .pw:    cmp     cl, [hub_ports]
@@ -1906,6 +1913,9 @@ hub_port:
         pop     ax
         test    al, 2                   ; enabled?
         jz      .out
+        mov     dl, 3                   ; a super speed hub's ports: super
+        cmp     [usbd_speed+bx], dl     ;   speed (USB 2 devices are on its
+        je      .spd                    ;   USB 2 half, a high speed hub)
         mov     dl, 0                   ; full speed
         test    ah, 2
         jz      .nls
