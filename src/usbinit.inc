@@ -1243,6 +1243,9 @@ xh_scratchpad:
         and     dx, 1Fh
         shl     dx, 5
         or      ax, dx
+%ifdef FORCE_SCR
+        mov     ax, FORCE_SCR           ; tests: QEMU's xHCI asks for none
+%endif
         mov     [xh_nscr], ax
         or      ax, ax
         jz      .ok
@@ -1263,23 +1266,27 @@ xh_scratchpad:
         mov     ax, dx
         shl     eax, 16
         mov     ax, bx
-        movzx   ecx, word [xh_nscr]     ; the block's size
-        add     ecx, 2
-        shl     ecx, 12
-        call    xms_phys
-        jc      .fail
-        mov     edx, eax
+        mov     edx, eax                ; its first whole page: the array
         add     eax, 0FFFh
         and     eax, ~0FFFh
-        mov     [xh_scr_arr], eax
+        push    eax
         sub     eax, edx
         mov     [xms_mv_dst], eax
-        mov     eax, [xh_scr_arr]       ; array in the bounce buffer
-        mov     di, [bounce_ptr]
+        pop     eax
+        push    eax                     ; each page on its own: Jemm's VDS
+        call    xh_page_phys            ;   finds no two pages of an XMS
+        jc      .failp                  ;   block contiguous
+        mov     [xh_scr_arr], eax
+        pop     eax
+        mov     di, [bounce_ptr]        ; the array in the bounce buffer
         mov     cx, [xh_nscr]
 .e:     add     eax, 1000h
+        push    eax
+        call    xh_page_phys
+        jc      .failp
         mov     [di], eax
         mov     dword [di+4], 0
+        pop     eax
         add     di, 8
         loop    .e
         movzx   eax, word [xh_nscr]     ; copy it into the XMS block
@@ -1297,7 +1304,16 @@ xh_scratchpad:
         jz      .fail
 .ok:    clc
         ret
+.failp: pop     eax
 .fail:  stc
+        ret
+
+; EAX = linear address of a 4 KB page of a locked XMS block -> its physical one
+xh_page_phys:
+        push    ecx
+        mov     ecx, 1000h
+        call    xms_phys
+        pop     ecx
         ret
 
 ; is device BX on an xHCI controller?  ZF set if so
