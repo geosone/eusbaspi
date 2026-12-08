@@ -236,15 +236,16 @@ hid_len         dw      0
 
 ;-----------------------------------------------------------------------------
 ; Interrupt IN pipes.  The HID page (hid_page, from ud_base) holds per
-; function 256 bytes: +0 queue head / ED, +64 TD, +96 OHCI tail TD,
-; +128 the data (up to 128 bytes); from +2048 per controller 32 bytes
+; function 256 bytes: +0 queue head / ED (EHCI: 68 bytes), +96 TD (EHCI:
+; 52 bytes), +128 OHCI tail TD, +160 the data (up to 96 bytes); from +2048
+; per controller 64 bytes
 ; (UHCI: head and tail queue head of its own frame list).
 ;-----------------------------------------------------------------------------
 HP_QH           equ     0
-HP_TD           equ     64
-HP_DATA         equ     128
+HP_TD           equ     96
+HP_DATA         equ     160
 HP_HC           equ     2048
-HID_MAXPKT      equ     128
+HID_MAXPKT      equ     96
 
 hid_page        dw      0               ; 0: no pipes
 phys_hid        dd      0
@@ -509,10 +510,10 @@ uhci_pipe_rearm:
 ;-----------------------------------------------------------------------------
 ; OHCI: the 32 entries of the controller's interrupt table (HCCA) point to
 ; its head ED (skipped), which links the pipes' EDs.  Each pipe has two TDs
-; at +64 and +96: one queued, the other the empty tail; the controller
+; at +96 and +128: one queued, the other the empty tail; the controller
 ; keeps the data toggle in the ED.
 ;-----------------------------------------------------------------------------
-HP_TD2          equ     96
+HP_TD2          equ     128
 OED_SKIP        equ     1 << 14
 
 OTD_FLAGS       equ     0F0000000h | (7 << 21) | (2 << 19) | (1 << 18)
@@ -776,15 +777,15 @@ ehci_pipe_start:
         or      eax, 1Ch << 8           ; C-mask: micro-frames 2, 3, 4
 .hs:    mov     [di+HP_QH+8], eax
         pop     bx
-        xor     eax, eax
-        mov     [di+HP_QH+12], eax      ; overlay: current qTD,
-        mov     dword [di+HP_QH+20], 1  ; alternate,
-        mov     [di+HP_QH+24], eax      ; token (DATA0, idle)
-        mov     [di+HP_QH+28], eax
-        mov     [di+HP_QH+32], eax
-        mov     [di+HP_QH+36], eax
-        mov     [di+HP_QH+40], eax
-        mov     [di+HP_QH+44], eax
+        xor     eax, eax                ; overlay, the qTD and the upper
+        push    di                      ; halves of both (64 bit EHCI)
+        add     di, HP_QH+12
+        mov     cx, (HP_DATA - HP_QH - 12) / 4
+.z:     mov     [di], eax
+        add     di, 4
+        loop    .z
+        pop     di
+        mov     dword [di+HP_QH+20], 1  ; overlay: alternate next none
         cmp     byte [hidf_lnk+bx], 0
         jne     .linked
         mov     dword [di+HP_QH+16], 1

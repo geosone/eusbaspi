@@ -3497,7 +3497,7 @@ ES_PSS          equ     4000h
 ehci_periodic:
         call    hid_hcp
         push    di
-        mov     cx, 12
+        mov     cx, 16
 .clr:   mov     dword [di], 0
         add     di, 4
         loop    .clr

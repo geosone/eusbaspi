@@ -152,12 +152,14 @@ UD_SETUP        equ     1700h           ; setup packet (8 bytes)
 UD_CBW          equ     1720h           ; command block wrapper (31 bytes)
 UD_CSW          equ     1740h           ; command status wrapper (13 bytes)
 UD_SCRATCH      equ     17C0h           ; dword for INT 15h register access
-UD_QH           equ     1800h           ; EHCI queue head (32 byte aligned)
-UD_QTD          equ     1840h           ; 3 EHCI qTDs (32 bytes each)
-UD_UQH          equ     1900h           ; UHCI queue head (16 byte aligned)
-UD_UTD          equ     1940h           ; UHCI transfer descriptors
+UD_QH           equ     1800h           ; EHCI queue head (68 bytes, 32 aligned)
+UD_QTD          equ     1860h           ; 3 EHCI qTDs (52 bytes, every 64)
+EHCI_QTD        equ     64              ; (a 64 bit capable EHCI uses the
+                                        ; long forms with the upper halves)
+UD_UQH          equ     1940h           ; UHCI queue head (16 byte aligned)
+UD_UTD          equ     1980h           ; UHCI transfer descriptors
 UHCI_TDS        equ     64              ; 16 bytes each
-UD_USED         equ     1D40h
+UD_USED         equ     1D80h
 ; further 4 KB pages are handed out at init (alloc_page) and only stay
 ; resident when used: two UHCI frame lists, two xHCI pages
 
@@ -711,7 +713,7 @@ ehci_xfer:
         call    ud_addr
         mov     ebp, eax                ; physical address of the QH
         push    di
-        mov     cx, (UD_QTD + 3 * 32 - UD_QH) / 4
+        mov     cx, (UD_QTD + 3 * EHCI_QTD - UD_QH) / 4
         xor     eax, eax
 .clr:   mov     [di], eax
         add     di, 4
@@ -769,7 +771,7 @@ ehci_xfer:
         jne     .bulk
 
         ; control: SETUP, optional DATA, STATUS
-        lea     eax, [esi+32]
+        lea     eax, [esi+EHCI_QTD]
         mov     [di], eax
         mov     dword [di+4], 1
         mov     dword [di+8], (8 << 16) | QT_PID_SETUP | QT_CERR3 | QT_ACTIVE
@@ -778,11 +780,11 @@ ehci_xfer:
         call    ud_addr
         pop     di
         mov     [di+12], eax
-        add     di, 32
-        mov     ecx, 32                 ; offset of the status qTD
+        add     di, EHCI_QTD
+        mov     ecx, EHCI_QTD           ; offset of the status qTD
         cmp     word [ux_len], 0
         je      .status
-        lea     eax, [esi+64]
+        lea     eax, [esi+2*EHCI_QTD]
         mov     [di], eax
         mov     [di+4], eax             ; short packet: go on with STATUS
         movzx   eax, word [ux_len]
@@ -794,8 +796,8 @@ ehci_xfer:
 .cdo:   mov     [di+8], eax
         mov     eax, [ux_phys]
         mov     [di+12], eax
-        add     di, 32
-        mov     ecx, 64
+        add     di, EHCI_QTD
+        mov     ecx, 2*EHCI_QTD
 .status:
         mov     dword [di], 1
         mov     dword [di+4], 1
@@ -930,7 +932,7 @@ ehci_xfer:
         mov     [usbd_togin+bx], al
         jmp     .next
 .togo:  mov     [usbd_togout+bx], al
-.next:  add     di, 32
+.next:  add     di, EHCI_QTD
         loop    .qtd
         popad
         mov     al, [ux_res]
