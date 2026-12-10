@@ -11,7 +11,8 @@ Supported:
     with /X, xHCI (USB 3.x, up to 4 controllers),
   - USB hubs (up to 5 levels),
   - Bulk-Only and CBI devices (sticks, disks, card readers, floppy, CD),
-  - hot plugging (/H): sticks can be changed while DOS runs,
+  - hot plugging (/H): sticks can be changed while DOS runs, also on
+    the ports of hubs,
   - Windows 3.x DOS boxes (with EUSBVXD.386 for OHCI, EHCI and xHCI),
   - other ASPI managers (AHCIASPI.SYS, ASPI8DOS.SYS, ...): EUSBASPI chains
     to a manager loaded before it.

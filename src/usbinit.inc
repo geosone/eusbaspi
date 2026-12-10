@@ -1827,9 +1827,10 @@ xhci_drop_dev:
 .out:   ret
 
 ; Hub BX (just configured): power its ports, reset them one by one and
-; enumerate what is behind them.  Hubs are only looked at during init:
-; devices plugged in later are not seen.
+; enumerate what is behind them.  Its number of ports goes to usbd_maxlun
+; (/H looks at them, hotplug.inc).
 usb_hub_scan:
+        mov     byte [usbd_maxlun+bx], 0
         cmp     byte [usbd_tier+bx], 4  ; at most 5 tiers of hubs
         ja      .out
         mov     dx, 2900h               ; hub descriptor
@@ -1854,6 +1855,7 @@ usb_hub_scan:
         jbe     .np
         mov     al, 15
 .np:    mov     [hub_ports], al
+        mov     [usbd_maxlun+bx], al
         mov     al, [si+3]              ; TT think time
         shr     al, 5
         and     al, 3
@@ -1916,16 +1918,10 @@ hub_port:
         jnz     .rst
         ret
 .done:  push    ax
-        mov     ax, 0123h               ; CLEAR_FEATURE(C_PORT_RESET)
-        mov     dx, 20
-        mov     cx, [hub_cur]
-        xor     si, si
-        call    usb_control
-        mov     ax, 0123h               ; CLEAR_FEATURE(C_PORT_CONNECTION)
-        mov     dx, 16
-        mov     cx, [hub_cur]
-        xor     si, si
-        call    usb_control
+        mov     dx, 20                  ; CLEAR_FEATURE(C_PORT_RESET)
+        call    hub_clear
+        mov     dx, 16                  ; CLEAR_FEATURE(C_PORT_CONNECTION)
+        call    hub_clear
         pop     ax
         test    al, 2                   ; enabled?
         jz      .out
@@ -1953,16 +1949,10 @@ hub_port:
         mov     [init_port], ax
         mov     al, [usbd_rootport+bx]
         mov     [init_rootport], al
-        mov     cl, [usbd_tier+bx]
-        mov     al, cl
-        inc     al
+        mov     al, [usbd_tier+bx]
+        inc     ax
         mov     [init_tier], al
-        shl     cl, 2
-        movzx   eax, byte [hub_cur]
-        shl     eax, cl
-        mov     si, bx
-        shl     si, 2
-        or      eax, [usbd_route+si]
+        call    port_route
         mov     [init_route], eax
         mov     al, [usbd_tthub+bx]     ; behind the same TT as the hub ...
         mov     ah, [usbd_ttport+bx]
@@ -1992,6 +1982,24 @@ hub_port:
         pop     word [init_speed]
         pop     word [init_port]
 .out:   ret
+
+; route string of port [hub_cur] of hub BX -> EAX
+port_route:
+        mov     cl, [usbd_tier+bx]
+        shl     cl, 2
+        movzx   eax, byte [hub_cur]
+        shl     eax, cl
+        mov     si, bx
+        shl     si, 2
+        or      eax, [usbd_route+si]
+        ret
+
+; CLEAR_FEATURE DX of port [hub_cur] of hub BX
+hub_clear:
+        mov     ax, 0123h
+        mov     cx, [hub_cur]
+        xor     si, si
+        jmp     usb_control
 
 ; GET_STATUS of port [hub_cur] of hub BX -> AX = status, DX = change
 hub_status:

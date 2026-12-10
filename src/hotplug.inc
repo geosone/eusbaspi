@@ -14,8 +14,9 @@
 ; command then gets UNIT ATTENTION / MEDIUM MAY HAVE CHANGED.
 ;
 ; Devices behind hubs follow their hub: unplugging the hub empties all of
-; them, plugging it in enumerates them.  Changes on the ports of a hub
-; that stays connected are not seen.
+; them, plugging it in enumerates them.  The ports of the hubs are looked
+; at the same way (GET_STATUS of each port, C_PORT_CONNECTION): what was
+; behind a port that changed is gone, a device there now is enumerated.
 ;=============================================================================
 
 ; look at all root ports for connect status changes (rate limited).
@@ -54,7 +55,8 @@ hot_poll:
         inc     bx
         jmp     .hc
 
-.new:   cmp     byte [hot_npend], 0     ; enumerate the new devices
+.new:   call    hot_hubs                ; the ports of the hubs
+        cmp     byte [hot_npend], 0     ; enumerate the new devices
         je      .done
         mov     bx, 2                   ; connect debounce (100 ms)
         call    delay_ticks
@@ -261,8 +263,70 @@ hot_csc:
 .none:  clc
         ret
 
+; every hub: GET_STATUS of its ports, a connect status change empties what
+; was behind the port and enumerates what is there now
+hot_hubs:
+        xor     bx, bx
+.hub:   cmp     bx, USB_MAX_DEV
+        jae     .out
+        cmp     byte [usbd_used+bx], 0
+        je      .next
+        cmp     byte [usbd_hub+bx], 0
+        je      .next
+        mov     al, [usbd_hc+bx]
+        mov     [init_hc], al
+        call    hc_select
+        mov     cx, 1
+.port:  cmp     cl, [usbd_maxlun+bx]    ; a hub's: its number of ports
+        ja      .next
+        mov     [hub_cur], cx
+        push    cx
+        call    hub_status
+        jc      .gone                   ; the hub itself went away
+        test    dl, 1                   ; C_PORT_CONNECTION
+        jz      .nport
+        push    ax
+        mov     dx, 16                  ; CLEAR_FEATURE(C_PORT_CONNECTION)
+        call    hub_clear
+        pop     ax
+        cmp     byte [hot_quiet], 0     ; hot_settle: only cleared
+        jne     .nport
+        push    ax
+        push    bx                      ; what was behind the port: route
+        call    port_route              ;   string of hub and port, from
+        mov     [hot_rval], eax         ;   the next tier on
+        mov     al, [usbd_tier+bx]
+        inc     ax
+        mov     [hot_rtier], al
+        mov     al, [usbd_rootport+bx]
+        mov     [init_port], al
+        call    hot_remove_port
+        mov     byte [hot_rtier], 0     ; root ports: everything on them
+        pop     bx
+        pop     ax
+        test    al, 1                   ; something connected now?
+        jz      .nport
+        push    bx
+        mov     bx, 2                   ; connect debounce (100 ms)
+        call    delay_ticks
+        pop     bx
+        mov     cl, [hub_cur]
+        call    hub_port
+.nport: pop     cx
+        inc     cx
+        jmp     .port
+.gone:  pop     cx
+.next:  inc     bx
+        jmp     .hub
+.out:   ret
+
+hot_rval        dd      0               ; hot_remove_port: route string
+hot_rtier       db      0               ;   and its tiers compared (0: none)
+
 ; forget every device that was behind root port [init_port] of controller
-; [init_hc]: its targets become empty slots
+; [init_hc] (and of these only those from tier hot_rtier on whose route
+; string starts with the first hot_rtier ports of hot_rval): its targets
+; become empty slots
 hot_remove_port:
         xor     bx, bx
 .dev:   cmp     bx, USB_MAX_DEV
@@ -275,6 +339,20 @@ hot_remove_port:
         mov     al, [init_port]
         cmp     [usbd_rootport+bx], al
         jne     .next
+        mov     cl, [hot_rtier]
+        cmp     [usbd_tier+bx], cl
+        jb      .next
+        shl     cl, 2
+        xor     eax, eax
+        inc     ax
+        shl     eax, cl
+        dec     eax                     ; the ports compared
+        mov     si, bx
+        shl     si, 2
+        mov     edx, [usbd_route+si]
+        xor     edx, [hot_rval]
+        test    eax, edx
+        jnz     .next
         xor     di, di                  ; its targets
 .tgt:   cmp     di, MAX_DEV
         jae     .drop

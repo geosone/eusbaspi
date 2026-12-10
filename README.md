@@ -6,7 +6,7 @@
 - USB hubs (up to 5 levels)
 - up to 16 USB devices (hubs included; a USB 3 hub counts twice) as ASPI targets 0-6 and 8-15 (7 is the adapter); xHCI keeps the device contexts in XMS, without an XMS driver it takes up to 8 devices. Adaptec's `ASPIDISK.SYS` only looks at targets 0-7, the OpenASPI drivers at all of them
 - Bulk-Only and CBI devices
-- hot plugging (`/H`): sticks can be changed while DOS runs
+- hot plugging (`/H`): sticks can be changed while DOS runs, on the controller's ports and on the ports of hubs
 - USB disks the BIOS offers as INT 13h hard disks are taken over: their drive letters keep working
 - Windows 3.x DOS boxes (with `EUSBVXD.386` for OHCI, EHCI and xHCI)
 - USB mice and keyboards (`USBHID.SYS`): as the PS/2 mouse for the DOS mouse drivers and as the keyboard, on all four controller types

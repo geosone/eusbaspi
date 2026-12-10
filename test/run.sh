@@ -26,6 +26,7 @@
 #   HOTPLUG_PRE  monitor commands (| separated) run before the stick is
 #               plugged in, e.g. 'device_add usb-hub,bus=usbhc.0,port=1'
 #   STICKPORT   USB port of the stick, e.g. 1.2 (behind that hub)
+#   STICKOPT    more usb-storage properties, e.g. ,removable=on
 #   NOSTICK=1   no stick at boot (for SWAP_CMDS that plug one in)
 #   SWAP_ON, SWAP_CMDS  hot plug test: once SWAP_ON appears in serial.log,
 #               run the monitor commands SWAP_CMDS (| separated, "sleep n"
@@ -95,7 +96,7 @@ HOTPLUG=
 if [ "${USBBOOT:-0}" != 1 ]; then
     USBDEV=()
     HOTPLUG="drive_add 0 if=none,id=usbdisk,format=raw,file=$OUT/usb.img
-device_add usb-storage,id=stick1,bus=${USBBUS:-usbhc}.0,drive=usbdisk${STICKPORT:+,port=$STICKPORT}"
+device_add usb-storage,id=stick1,bus=${USBBUS:-usbhc}.0,drive=usbdisk${STICKPORT:+,port=$STICKPORT}${STICKOPT:-}"
     [ -n "${HOTPLUG_PRE:-}" ] && HOTPLUG="$(echo "$HOTPLUG_PRE" | tr '|' '\n')
 $HOTPLUG"
 fi

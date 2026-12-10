@@ -49,14 +49,19 @@
 
 NPRD            equ     8               ; PRDT entries per command
 BOUNCE_SIZE     equ     800h            ; bounce buffer (2 KB, 2 KB aligned)
-STACK_SIZE      equ     0C00h           ; BIOS IRQ handlers run on it too
+STACK_SIZE      equ     0B00h           ; BIOS IRQ handlers run on it too
+                                        ; (QEMU: at most 170 bytes used, -DSTACKMARK)
 MAX_DEV         equ     16              ; targets 0..15 but 7: the adapter
 HA_TARGET_ID    equ     7
 
 ; DMA area layout (offsets from a 2 KB aligned base)
 DMA_USED        equ     0B00h
 %ifdef USB_BUILD
+%ifdef STACKMARK
+DMA_RESERVE     equ     7000h           ; (test build: room for its code)
+%else
 DMA_RESERVE     equ     8000h           ; 7 pages (usb.inc) + 4 KB alignment
+%endif
 %else
 DMA_RESERVE     equ     DMA_USED + 800h ; including alignment slack
 %endif
@@ -830,7 +835,38 @@ aspi_entry:
         je      .leave
         mov     byte [a20_fixed], 0
         call    a20_disable
-.leave: dec     byte [in_aspi]
+.leave:
+%ifdef STACKMARK
+        pusha                           ; test builds: the least free stack
+        mov     si, stack_bottom        ;   so far to port E9h ("S" hex)
+.sm:    cmp     byte [si], 0A5h
+        jne     .smf
+        inc     si
+        jmp     .sm
+.smf:   sub     si, stack_bottom
+        cmp     si, [.smin]
+        jae     .smo
+        mov     [.smin], si
+        mov     al, 'S'
+        out     0E9h, al
+        mov     cx, 4
+.smh:   rol     si, 4
+        mov     ax, si
+        and     al, 0Fh
+        add     al, '0'
+        cmp     al, '9'
+        jbe     .smd
+        add     al, 7
+.smd:   out     0E9h, al
+        loop    .smh
+        mov     al, 10
+        out     0E9h, al
+.smo:   popa
+        jmp     .smx
+.smin   dw      0FFFFh
+.smx:
+%endif
+        dec     byte [in_aspi]
         jnz     .restore
         cli
         mov     ss, [old_ss]
@@ -2567,6 +2603,12 @@ init:
         mov     es, ax
         cld
 
+%ifdef STACKMARK
+        mov     di, stack_bottom
+        mov     cx, STACK_SIZE
+        mov     al, 0A5h
+        rep     stosb
+%endif
         call    parse_cmdline           ; may set /Q before the banner
         cmp     byte [opt_quiet], 0
         jne     .nobanner
