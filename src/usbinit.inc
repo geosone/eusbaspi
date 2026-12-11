@@ -1848,7 +1848,7 @@ usb_hub_scan:
         xor     cx, cx
         call    usb_control
         cmp     al, US_OK
-        jne     .out
+        jne     .hdfail
         mov     si, [bounce_ptr]
         mov     al, [si+2]
         cmp     al, 15
@@ -1890,6 +1890,10 @@ usb_hub_scan:
         pop     cx
         inc     cl
         jmp     .port
+.hdfail:
+        mov     byte [enum_step], 12
+        mov     [enum_st], al
+        jmp     print_fail
 .out:   ret
 
 ; port CL of hub BX: reset, enumerate the device behind it
@@ -2526,10 +2530,12 @@ usb_enum_device:
         mov     word [usbd_mps0+si], 8
         call    is_xhci
         jne     .desc8
+        mov     byte [enum_step], 1
         call    xhci_new_dev            ; slot + address
         jc      .fail
 
 .desc8: ; first 8 bytes of the device descriptor: max packet size of EP0
+        mov     byte [enum_step], 2
         mov     ax, 0680h
         mov     dx, 0100h
         xor     cx, cx
@@ -2546,11 +2552,13 @@ usb_enum_device:
         mov     [usbd_mps0+si], ax
         call    is_xhci
         jne     .setaddr
+        mov     byte [enum_step], 3
         call    xhci_set_mps0
         jc      .fail
         jmp     .devdesc
 
 .setaddr:
+        mov     byte [enum_step], 4
         ; SET_ADDRESS
         mov     al, bl
         inc     al
@@ -2571,6 +2579,7 @@ usb_enum_device:
         pop     bx
 
 .devdesc:
+        mov     byte [enum_step], 5
         ; whole device descriptor
         mov     ax, 0680h
         mov     dx, 0100h
@@ -2585,6 +2594,7 @@ usb_enum_device:
         mov     al, [si+4]              ; device class 9: hub
         mov     [new_class], al
 
+        mov     byte [enum_step], 6
         ; configuration descriptor: first the header, then all of it
         mov     ax, 0680h
         mov     dx, 0200h
@@ -2599,6 +2609,7 @@ usb_enum_device:
         jbe     .tl
         mov     ax, 1024
 .tl:    mov     [cfg_len], ax
+        mov     byte [enum_step], 7
         mov     si, ax
         mov     ax, 0680h
         mov     dx, 0200h
@@ -2612,10 +2623,12 @@ usb_enum_device:
         jc      .nomsc
         call    is_xhci
         jne     .setcfg
+        mov     byte [enum_step], 8
         call    xhci_config_eps
         jc      .fail
 
 .setcfg:
+        mov     byte [enum_step], 9
         ; SET_CONFIGURATION
         mov     si, [bounce_ptr]
         movzx   dx, byte [si+5]
@@ -2662,7 +2675,8 @@ usb_enum_device:
         jmp     .lun
 .out:   ret
 
-.hub:   mov     si, [bounce_ptr]        ; SET_CONFIGURATION
+.hub:   mov     byte [enum_step], 10
+        mov     si, [bounce_ptr]        ; SET_CONFIGURATION
         movzx   dx, byte [si+5]
         mov     ax, 0900h
         xor     cx, cx
@@ -2676,6 +2690,7 @@ usb_enum_device:
 
 .nomsc: call    find_hid_functions      ; HID interfaces for client drivers
         jc      .notmsc
+        mov     byte [enum_step], 11
         mov     si, [bounce_ptr]        ; SET_CONFIGURATION
         movzx   dx, byte [si+5]
         mov     ax, 0900h
@@ -2706,12 +2721,9 @@ usb_enum_device:
         mov     si, msg_usb_other
         call    print_usb_dev
         ret
-.fail:  call    xhci_drop_dev
-        cmp     byte [opt_verbose], 0
-        je      .out
-        mov     si, msg_usb_fail
-        call    print_usb_dev
-        ret
+.fail:  mov     [enum_st], al
+        call    xhci_drop_dev
+        jmp     print_fail
 .full:  mov     si, msg_too_many
         jmp     print
 
@@ -2728,6 +2740,23 @@ usbd_take:
         ret
 
 ; message SI for the device on [init_port]
+; /V: "port n: USB device vvvv:pppp does not answer (step s, status x)",
+; the step of usb_enum_device (12: hub descriptor) and US_ status
+print_fail:
+        cmp     byte [opt_verbose], 0
+        je      .out
+        mov     si, msg_usb_fail
+        call    print_usb_dev
+        movzx   ax, byte [enum_step]
+        call    print_dec
+        mov     si, msg_usb_fail2
+        call    print
+        mov     al, [enum_st]
+        call    print_hex8
+        mov     si, msg_usb_fail3
+        jmp     print
+.out:   ret
+
 print_usb_dev:
         push    si
         mov     si, msg_usbport
@@ -3224,7 +3253,11 @@ eh_handed       db      0               ; EHCI gave a device to a companion
 msg_vidpid      db      ': USB device ', 0
 msg_usb_other   db      ' is not a bulk-only mass storage device', 13, 10, 0
 msg_usb_hid     db      ' is a HID device (for USBHID.SYS)', 13, 10, 0
-msg_usb_fail    db      ' does not answer', 13, 10, 0
+msg_usb_fail    db      ' does not answer (step ', 0
+msg_usb_fail2   db      ', status ', 0
+msg_usb_fail3   db      ')', 13, 10, 0
+enum_step       db      0
+enum_st         db      0
 msg_bar_high    db      ' BAR above 4 GB: load PCI4G.SYS', 13, 10, 0
 msg_hc_unused   db      ' not used (AMD-8111 erratum)', 13, 10, 0
 msg_xroute      db      'xHCI: Intel port routing ', 0

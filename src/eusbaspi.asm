@@ -49,7 +49,7 @@
 
 NPRD            equ     8               ; PRDT entries per command
 BOUNCE_SIZE     equ     800h            ; bounce buffer (2 KB, 2 KB aligned)
-STACK_SIZE      equ     0B00h           ; BIOS IRQ handlers run on it too
+STACK_SIZE      equ     0A80h           ; BIOS IRQ handlers run on it too
                                         ; (QEMU: at most 170 bytes used, -DSTACKMARK)
 MAX_DEV         equ     16              ; targets 0..15 but 7: the adapter
 HA_TARGET_ID    equ     7
