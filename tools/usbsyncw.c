@@ -152,6 +152,7 @@ int PASCAL WinMain( HINSTANCE inst, HINSTANCE prev, LPSTR cmd, int show )
 	static const unsigned char thunk[] = {
 		0x0E, 0x68, B_SRB, 0x00, 0x2E, 0xFF, 0x1E, B_ENTRY, 0x00, 0x83, 0xC4, 0x04, 0xCB };
 	static const unsigned char cdb_inq[6] = { 0x12, 0, 0, 0, 36, 0 };
+	static const unsigned char cdb_tur[6] = { 0x00, 0, 0, 0, 0, 0 };
 	static const unsigned char cdb_sync[10] = { 0x35, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
 	static const unsigned char cdb_allow[6] = { 0x1E, 0, 0, 0, 0, 0 };
 	static const unsigned char cdb_stop[6] = { 0x1B, 0, 0, 0, 0x02, 0 };
@@ -254,6 +255,17 @@ int PASCAL WinMain( HINSTANCE inst, HINSTANCE prev, LPSTR cmd, int show )
 				continue;
 			type = srb( SRB_DeviceType ) & 0x1F;
 			if ( type != 0x00 && type != 0x07 && type != 0x0E )
+				continue;
+			/* TEST UNIT READY first: a drive just plugged in reports UNIT
+			   ATTENTION once (asked again), an empty slot (/H) or drive
+			   MEDIUM NOT PRESENT (nothing to write, skipped) */
+			for ( st = 0; st < 3; st++ )
+				if ( scsi( ha, target, cdb_tur, 6, 0 ) == 1 || srb( SRB_TargStat ) != 2
+				     || ( blk[B_SRB + SRB_CDB + 6 + 2] & 0x0F ) != 6 )
+					break;
+			if ( srb( SRB_Status ) != 1 && srb( SRB_TargStat ) == 2
+			     && ( blk[B_SRB + SRB_CDB + 6 + 2] & 0x0F ) == 2
+			     && blk[B_SRB + SRB_CDB + 6 + 12] == 0x3A )
 				continue;
 			drives++;
 			_fmemset( blk + B_BUF, ' ', 36 );

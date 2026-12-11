@@ -137,12 +137,36 @@ sync_target:
         mov     al, [srb+SRB_DeviceType]
         and     al, 1Fh
         cmp     al, 00h                 ; direct access (sticks, disks, floppy)
-        je      .go
+        je      .tur
         cmp     al, 07h                 ; optical memory
-        je      .go
+        je      .tur
         cmp     al, 0Eh                 ; RBC
-        je      .go
+        je      .tur
 .ret:   ret
+        ; TEST UNIT READY first: a drive just plugged in reports UNIT
+        ; ATTENTION once (asked again), an empty slot (/H) or drive
+        ; MEDIUM NOT PRESENT (nothing to write, skipped)
+.tur:   mov     byte [tries], 3
+.again: mov     di, cdb_tur
+        xor     ecx, ecx
+        xor     bx, bx
+        mov     al, SRB_DIR_NONE
+        call    scsi
+        cmp     al, SS_COMP
+        je      .go
+        cmp     byte [srb+SRB_TargStat], STATUS_CHKCOND
+        jne     .go
+        mov     al, [srb+SRB_CDB+6+2]   ; sense key (CDB length 6)
+        and     al, 0Fh
+        cmp     al, 06h                 ; UNIT ATTENTION
+        jne     .nua
+        dec     byte [tries]
+        jnz     .again
+        jmp     .go
+.nua:   cmp     al, 02h                 ; NOT READY
+        jne     .go
+        cmp     byte [srb+SRB_CDB+6+12], 3Ah    ; MEDIUM NOT PRESENT
+        je      .ret
 .go:    inc     byte [n_drives]
         ; name from INQUIRY
         mov     di, cdb_inquiry
@@ -319,6 +343,7 @@ putc:   mov     dl, al
 dev_name        db      'SCSIMGR$', 0
 mgr_name        db      'EUSBASPI'
 cdb_inquiry     db      6, 12h, 0, 0, 0, 36, 0
+cdb_tur         db      6, 00h, 0, 0, 0, 0, 0
 cdb_sync        db      10, 35h, 0, 0, 0, 0, 0, 0, 0, 0, 0
 cdb_allow       db      6, 1Eh, 0, 0, 0, 0, 0
 cdb_stop        db      6, 1Bh, 0, 0, 0, 02h, 0  ; START=0, LOEJ=1
@@ -346,6 +371,7 @@ opt_eject       db      0
 opt_all         db      0
 opt_quiet       db      0
 exitcode        db      0
+tries           db      0
 n_drives        db      0
 ha_count        db      0
 hanum           db      0
