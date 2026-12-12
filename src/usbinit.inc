@@ -2804,7 +2804,22 @@ usb_enum_device:
         je      .out
         mov     si, msg_usb_other
         call    print_usb_dev
-        ret
+        mov     si, msg_cfgdump         ; its configuration descriptor
+        call    print
+        mov     si, [bounce_ptr]
+        mov     cx, [cfg_len]
+        cmp     cx, 32
+        jbe     .dump
+        mov     cx, 32
+.dump:  jcxz    .dumped
+        mov     al, ' '
+        call    putc
+        lodsb
+        call    print_hex8
+        loop    .dump
+.dumped:
+        mov     si, msg_crlf
+        jmp     print
 .fail:  mov     [enum_st], al
         mov     byte [enum_failed], 1
         call    xhci_drop_dev
@@ -3364,6 +3379,7 @@ msg_no_enable   db      ': device does not enable', 13, 10, 0
 eh_handed       db      0               ; EHCI gave a device to a companion
 msg_vidpid      db      ': USB device ', 0
 msg_usb_other   db      ' is not a bulk-only mass storage device', 13, 10, 0
+msg_cfgdump     db      '    configuration:', 0
 msg_usb_hid     db      ' is a HID device (for USBHID.SYS)', 13, 10, 0
 msg_usb_fail    db      ' does not answer (step ', 0
 msg_usb_fail2   db      ', status ', 0
