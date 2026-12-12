@@ -25,6 +25,7 @@ US_OK           equ     0
 US_STALL        equ     1
 US_TIMEOUT      equ     2
 US_ERROR        equ     3
+US_BADDESC      equ     4               ; (enumeration: not the descriptor)
 
 ; OHCI registers
 OHCI_REVISION   equ     00h

@@ -2853,7 +2853,13 @@ print_fail:
         call    print
         mov     al, [enum_st]
         call    print_hex8
-        mov     eax, [ehci_tok]         ; EHCI: the halted qTD's token
+        cmp     al, US_BADDESC          ; the bytes that came
+        jne     .tok
+        mov     si, msg_usb_got
+        call    print
+        mov     ax, [ux_actual]
+        call    print_dec
+.tok:   mov     eax, [ehci_tok]         ; EHCI: the halted qTD's token
         or      eax, eax
         jz      .end
         mov     si, msg_usb_tok
@@ -2866,23 +2872,34 @@ print_fail:
 
 ; usb_control for a descriptor while enumerating: up to 3 tries, 110 ms
 ; apart (slow devices, a split transaction lost on the way)
+; The answer must be the descriptor asked for (DH = type): a request that
+; ends without data leaves the previous one in the buffer (#11: a split
+; transaction on VIA EHCI), status 04 then.
 enum_ctl:
         mov     byte [enum_try], 3
 .again: pusha
+        mov     di, [bounce_ptr]        ; no answer: no valid type there
+        mov     word [di], 0FFFFh
         call    usb_control
         mov     [enum_st], al
         popa
-        mov     al, [enum_st]
-        cmp     al, US_OK
+        cmp     byte [enum_st], US_OK
+        jne     .retry
+        push    di
+        mov     di, [bounce_ptr]
+        cmp     [di+1], dh
+        pop     di
         je      .ret
-        dec     byte [enum_try]
+        mov     byte [enum_st], US_BADDESC
+.retry: dec     byte [enum_try]
         jz      .ret
         push    bx
         mov     bx, 2
         call    delay_ticks
         pop     bx
-        jmp     .again
-.ret:   ret
+        jmp     .again                  ; AX..SI: the same request again
+.ret:   mov     al, [enum_st]
+        ret
 
 print_usb_dev:
         push    si
@@ -3385,6 +3402,7 @@ msg_usb_fail    db      ' does not answer (step ', 0
 msg_usb_fail2   db      ', status ', 0
 msg_usb_fail3   db      ')', 13, 10, 0
 msg_usb_tok     db      ', qTD ', 0
+msg_usb_got     db      ', bytes ', 0
 enum_try        db      0
 enum_failed     db      0
 enum_dev        db      0
