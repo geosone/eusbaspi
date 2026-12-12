@@ -1904,31 +1904,9 @@ hub_port:
         jc      .out
         test    al, 1                   ; connected?
         jz      .out
-        mov     ax, 0323h               ; SET_FEATURE(PORT_RESET)
-        mov     dx, 4
-        mov     cx, [hub_cur]
-        xor     si, si
-        call    usb_control
-        mov     di, 10
-.rst:   push    bx
-        mov     bx, 1
-        call    delay_ticks
-        pop     bx
-        call    hub_status
+        mov     byte [enum_mode], 0
+.again: call    hub_reset
         jc      .out
-        test    dl, 10h                 ; C_PORT_RESET
-        jnz     .done
-        dec     di
-        jnz     .rst
-        ret
-.done:  push    ax
-        mov     dx, 20                  ; CLEAR_FEATURE(C_PORT_RESET)
-        call    hub_clear
-        mov     dx, 16                  ; CLEAR_FEATURE(C_PORT_CONNECTION)
-        call    hub_clear
-        pop     ax
-        test    al, 2                   ; enabled?
-        jz      .out
         mov     dl, 3                   ; a super speed hub's ports: super
         cmp     [usbd_speed+bx], dl     ;   speed (USB 2 devices are on its
         je      .spd                    ;   USB 2 half, a high speed hub)
@@ -1975,7 +1953,10 @@ hub_port:
 .tt:    mov     [init_tthub], ax
         push    word [hub_cur]          ; a hub behind it reuses these
         push    word [hub_ports]
+        push    word [enum_hub]         ; (and enum_mode)
+        mov     [enum_hub], bl
         call    usb_enum_device
+        pop     word [enum_hub]
         pop     word [hub_ports]
         pop     word [hub_cur]
         pop     bx
@@ -1985,7 +1966,97 @@ hub_port:
         pop     dword [init_route]
         pop     word [init_speed]
         pop     word [init_port]
-.out:   ret
+        ; #11: a full / low speed device behind a high speed hub on EHCI
+        ; that stalls its device descriptor (step 5): (1) does it still
+        ; answer at address 0, CLEAR_TT_BUFFER, enumerated again; (2) also
+        ; the port reset again before SET_ADDRESS (as Windows and Linux)
+        cmp     byte [enum_failed], 0
+        je      .out
+        cmp     byte [enum_step], 5
+        jne     .out
+        cmp     byte [enum_mode], 2
+        jae     .out
+        cmp     byte [usbd_speed+bx], 2 ; the hub is the TT
+        jne     .out
+        call    is_xhci
+        je      .out
+        cmp     byte [enum_mode], 0
+        jne     .tt2
+        push    bx                      ; device at address 0?
+        movzx   bx, byte [enum_dev]
+        mov     byte [usbd_addr+bx], 0
+        mov     ax, 0680h
+        mov     dx, 0100h
+        xor     cx, cx
+        mov     si, 8
+        call    usb_control
+        pop     bx
+        mov     si, msg_addr0
+        call    vprint_al
+.tt2:   movzx   dx, byte [enum_dev]     ; CLEAR_TT_BUFFER(address, EP0)
+        inc     dx
+        add     dl, [usb_addr_base]
+        shl     dx, 4
+        mov     ax, 0823h
+        mov     cx, 1                   ; TT 1 (single TT) ...
+        xor     si, si
+        push    dx
+        call    usb_control
+        pop     dx
+        mov     ax, 0823h
+        mov     cx, [hub_cur]           ; ... or the port's (multi TT)
+        xor     si, si
+        call    usb_control
+        inc     byte [enum_mode]
+        mov     al, [enum_mode]
+        mov     si, msg_retry
+        call    vprint_al
+        jmp     .again
+.out:   mov     byte [enum_mode], 0     ; (a hub_port around restores its own)
+        ret
+
+; port [hub_cur] of hub BX: reset -> AX = port status, CF if not enabled
+hub_reset:
+        mov     ax, 0323h               ; SET_FEATURE(PORT_RESET)
+        mov     dx, 4
+        mov     cx, [hub_cur]
+        xor     si, si
+        call    usb_control
+        mov     di, 10
+.rst:   push    bx
+        mov     bx, 1
+        call    delay_ticks
+        pop     bx
+        call    hub_status
+        jc      .ret
+        test    dl, 10h                 ; C_PORT_RESET
+        jnz     .done
+        dec     di
+        jnz     .rst
+        stc
+        ret
+.done:  push    ax
+        mov     dx, 20                  ; CLEAR_FEATURE(C_PORT_RESET)
+        call    hub_clear
+        mov     dx, 16                  ; CLEAR_FEATURE(C_PORT_CONNECTION)
+        call    hub_clear
+        pop     ax
+        test    al, 2                   ; enabled?
+        jnz     .ret
+        stc
+.ret:   ret
+
+; /V: message SI and AL in hex
+vprint_al:
+        cmp     byte [opt_verbose], 0
+        je      .ret
+        push    ax
+        call    print
+        pop     ax
+        call    print_hex8
+        mov     si, msg_crlf
+        jmp     print
+.ret:   ret
 
 ; route string of port [hub_cur] of hub BX -> EAX
 port_route:
@@ -2499,7 +2570,9 @@ usb_enum_device:
         inc     bx
         jmp     .free
 .got:
+        mov     [enum_dev], bl
         xor     eax, eax                ; /V: nothing read yet
+        mov     [enum_failed], al
         mov     [new_vidpid], eax
         mov     [ehci_tok], eax
         mov     al, [init_hc]
@@ -2561,7 +2634,13 @@ usb_enum_device:
         jmp     .devdesc
 
 .setaddr:
-        mov     byte [enum_step], 4
+        cmp     byte [enum_mode], 2     ; #11: port reset again first
+        jne     .sa
+        push    bx
+        movzx   bx, byte [enum_hub]
+        call    hub_reset
+        pop     bx
+.sa:    mov     byte [enum_step], 4
         ; SET_ADDRESS
         mov     al, bl
         inc     al
@@ -2689,7 +2768,9 @@ usb_enum_device:
         jne     .fail
         mov     byte [usbd_hub+bx], 1
         call    usbd_take               ; entry BX stays in use
-        jmp     usb_hub_scan
+        call    usb_hub_scan
+        mov     byte [enum_failed], 0   ; (set by a device behind it)
+        ret
 
 .nomsc: call    find_hid_functions      ; HID interfaces for client drivers
         jc      .notmsc
@@ -2725,6 +2806,7 @@ usb_enum_device:
         call    print_usb_dev
         ret
 .fail:  mov     [enum_st], al
+        mov     byte [enum_failed], 1
         call    xhci_drop_dev
         jmp     print_fail
 .full:  mov     si, msg_too_many
@@ -3288,6 +3370,12 @@ msg_usb_fail2   db      ', status ', 0
 msg_usb_fail3   db      ')', 13, 10, 0
 msg_usb_tok     db      ', qTD ', 0
 enum_try        db      0
+enum_failed     db      0
+enum_dev        db      0
+enum_hub        db      0
+enum_mode       db      0               ; hub_port's retries (#11)
+msg_addr0       db      '    at address 0: status ', 0
+msg_retry       db      '    hub port retry ', 0
 enum_step       db      0
 enum_st         db      0
 msg_bar_high    db      ' BAR above 4 GB: load PCI4G.SYS', 13, 10, 0
