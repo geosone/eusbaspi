@@ -2499,6 +2499,9 @@ usb_enum_device:
         inc     bx
         jmp     .free
 .got:
+        xor     eax, eax                ; /V: nothing read yet
+        mov     [new_vidpid], eax
+        mov     [ehci_tok], eax
         mov     al, [init_hc]
         mov     [usbd_hc+bx], al
         mov     al, [init_port]
@@ -2540,7 +2543,7 @@ usb_enum_device:
         mov     dx, 0100h
         xor     cx, cx
         mov     si, 8
-        call    usb_control
+        call    enum_ctl
         cmp     al, US_OK
         jne     .fail
         mov     si, [bounce_ptr]
@@ -2585,7 +2588,7 @@ usb_enum_device:
         mov     dx, 0100h
         xor     cx, cx
         mov     si, 18
-        call    usb_control
+        call    enum_ctl
         cmp     al, US_OK
         jne     .fail
         mov     si, [bounce_ptr]
@@ -2600,7 +2603,7 @@ usb_enum_device:
         mov     dx, 0200h
         xor     cx, cx
         mov     si, 9
-        call    usb_control
+        call    enum_ctl
         cmp     al, US_OK
         jne     .fail
         mov     si, [bounce_ptr]
@@ -2614,7 +2617,7 @@ usb_enum_device:
         mov     ax, 0680h
         mov     dx, 0200h
         xor     cx, cx
-        call    usb_control
+        call    enum_ctl
         cmp     al, US_OK
         jne     .fail
         cmp     byte [new_class], 09h
@@ -2753,9 +2756,36 @@ print_fail:
         call    print
         mov     al, [enum_st]
         call    print_hex8
-        mov     si, msg_usb_fail3
+        mov     eax, [ehci_tok]         ; EHCI: the halted qTD's token
+        or      eax, eax
+        jz      .end
+        mov     si, msg_usb_tok
+        call    print
+        mov     eax, [ehci_tok]
+        call    print_hex32
+.end:   mov     si, msg_usb_fail3
         jmp     print
 .out:   ret
+
+; usb_control for a descriptor while enumerating: up to 3 tries, 110 ms
+; apart (slow devices, a split transaction lost on the way)
+enum_ctl:
+        mov     byte [enum_try], 3
+.again: pusha
+        call    usb_control
+        mov     [enum_st], al
+        popa
+        mov     al, [enum_st]
+        cmp     al, US_OK
+        je      .ret
+        dec     byte [enum_try]
+        jz      .ret
+        push    bx
+        mov     bx, 2
+        call    delay_ticks
+        pop     bx
+        jmp     .again
+.ret:   ret
 
 print_usb_dev:
         push    si
@@ -3256,6 +3286,8 @@ msg_usb_hid     db      ' is a HID device (for USBHID.SYS)', 13, 10, 0
 msg_usb_fail    db      ' does not answer (step ', 0
 msg_usb_fail2   db      ', status ', 0
 msg_usb_fail3   db      ')', 13, 10, 0
+msg_usb_tok     db      ', qTD ', 0
+enum_try        db      0
 enum_step       db      0
 enum_st         db      0
 msg_bar_high    db      ' BAR above 4 GB: load PCI4G.SYS', 13, 10, 0

@@ -905,6 +905,7 @@ ehci_xfer:
 .qtd:   mov     eax, [di+8]
         test    eax, QT_HALTED
         jz      .nohalt
+        mov     [ehci_tok], eax         ; for /V (init)
         mov     byte [ux_res], US_STALL
         test    eax, QT_ERRORS
         jz      .nohalt
@@ -939,6 +940,7 @@ ehci_xfer:
         ret
 
 ehci_last       dw      0
+ehci_tok        dd      0               ; token of a halted qTD
 
 ;-----------------------------------------------------------------------------
 ; UHCI transfer.  All 1024 frame list entries point to one queue head; a
