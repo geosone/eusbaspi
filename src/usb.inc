@@ -439,7 +439,18 @@ usb_xfer:
 %ifdef XFERLOG
         mov     dword [ehci_tok], 0
         call    .run
-        cmp     word [.hook], 0         ; /V while initialising: failed
+        cmp     al, US_OK               ; the first failed transfer of a
+        je      .hk                     ; command, for cmd_log
+        cmp     byte [cl_fail], 0
+        jne     .hk
+        push    ax
+        mov     [cl_fail], al
+        mov     al, [ux_in]
+        ror     al, 1
+        or      al, [ux_ep]
+        mov     [cl_fep], al
+        pop     ax
+.hk:    cmp     word [.hook], 0         ; /V while initialising: failed
         je      .ret                    ; transfers shown (init code)
         call    [.hook]
 .ret:   ret
@@ -1855,6 +1866,9 @@ usb_bulk:
 usb_scsi:
         pushad
         push    es
+%ifdef XFERLOG
+        mov     byte [cl_fail], 0
+%endif
         mov     dword [x_tfd], 0
         mov     dword [x_xfer], 0
         mov     byte [x_over], 0
@@ -2096,10 +2110,96 @@ usb_scsi:
         jne     .rec
         mov     byte [x_res], XR_TIMEOUT
 .rec:   call    usb_reset_recovery
-.out:   pop     es
+.out:
+%ifdef XFERLOG
+        call    cmd_log
+%endif
+        pop     es
         popad
         mov     al, [x_res]
         ret
+
+%ifdef XFERLOG
+; test builds, /V: one line per command of a USB device BX, also after
+; init: "  cmd op rRR bNNNN iSSSS fEESS" (hex: result, bytes, CBI
+; interrupt status, the first failed transfer: endpoint and status)
+cmd_log:
+        cmp     byte [cl_on], 0
+        je      .ret
+        pusha
+        mov     si, cl_m1
+        call    cl_print
+        mov     al, [cdb_buf]
+        call    cl_hex8
+        mov     si, cl_m2
+        call    cl_print
+        mov     al, [x_res]
+        call    cl_hex8
+        mov     si, cl_m3
+        call    cl_print
+        mov     ax, [x_xfer]
+        call    cl_hex16
+        cmp     byte [usbd_proto+bx], 00h
+        jne     .noint
+        mov     si, cl_m4
+        call    cl_print
+        mov     ax, UD_CSW
+        call    ud_addr
+        mov     ax, [di]
+        xchg    al, ah
+        call    cl_hex16
+.noint: cmp     byte [cl_fail], 0
+        je      .end
+        mov     si, cl_m5
+        call    cl_print
+        mov     ah, [cl_fep]
+        mov     al, [cl_fail]
+        call    cl_hex16
+.end:   mov     si, cl_m6
+        call    cl_print
+        popa
+.ret:   ret
+cl_print:
+        lodsb
+        or      al, al
+        jz      .ret
+        call    cl_putc
+        jmp     cl_print
+.ret:   ret
+cl_hex16:
+        push    ax
+        mov     al, ah
+        call    cl_hex8
+        pop     ax
+cl_hex8:
+        push    ax
+        shr     al, 4
+        call    .dig
+        pop     ax
+.dig:   and     al, 0Fh
+        add     al, '0'
+        cmp     al, '9'
+        jbe     cl_putc
+        add     al, 7
+cl_putc:
+        push    ax
+        push    bx
+        mov     ah, 0Eh
+        xor     bx, bx
+        int     10h
+        pop     bx
+        pop     ax
+        ret
+cl_m1   db      '  cmd ', 0
+cl_m2   db      ' r', 0
+cl_m3   db      ' b', 0
+cl_m4   db      ' i', 0
+cl_m5   db      ' f', 0
+cl_m6   db      13, 10, 0
+cl_on   db      0
+cl_fail db      0
+cl_fep  db      0
+%endif
 
 ; CBI status from the interrupt endpoint of device BX -> x_res
 cbi_status:

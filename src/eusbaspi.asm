@@ -2672,6 +2672,7 @@ init:
         cmp     byte [opt_verbose], 0
         je      .nolog
         mov     word [usb_xfer.hook], xfer_log
+        mov     byte [cl_on], 1         ; and every USB command
 .nolog:
 %endif
         call    usb_scan
