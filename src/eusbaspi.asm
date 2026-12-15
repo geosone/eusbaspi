@@ -2668,11 +2668,20 @@ init:
         mov     [dev_count], bl
         loop    .slot
 .noslots:
+%ifdef XFERLOG
+        cmp     byte [opt_verbose], 0
+        je      .nolog
+        mov     word [usb_xfer.hook], xfer_log
+.nolog:
+%endif
         call    usb_scan
         cmp     byte [hot_slots], 0
         je      .scanned
         call    hot_settle              ; /H: changes the scan itself made
 .scanned:
+%ifdef XFERLOG
+        mov     word [usb_xfer.hook], 0
+%endif
         cmp     byte [dev_count], 0
         jne     .found
 %ifdef USB_BUILD

@@ -436,6 +436,16 @@ ohci_frame:
 ;   ux_len -> AL = US_*, ux_actual
 ;-----------------------------------------------------------------------------
 usb_xfer:
+%ifdef XFERLOG
+        mov     dword [ehci_tok], 0
+        call    .run
+        cmp     word [.hook], 0         ; /V while initialising: failed
+        je      .ret                    ; transfers shown (init code)
+        call    [.hook]
+.ret:   ret
+.hook   dw      0
+.run:
+%endif
         push    bx
         movzx   bx, byte [ux_dev]
         mov     al, [usbd_hc+bx]

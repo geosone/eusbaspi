@@ -2901,6 +2901,47 @@ enum_ctl:
 .ret:   mov     al, [enum_st]
         ret
 
+%ifdef XFERLOG
+; test builds: a failed transfer while initialising -> one /V line
+;   "      xfer aa/ee: status s, bytes n, qTD t"  (address / endpoint, 80h = IN)
+xfer_log:
+        cmp     al, US_OK
+        je      .ret
+        pusha
+        push    ax
+        mov     si, msg_xfer
+        call    print
+        movzx   bx, byte [ux_dev]
+        mov     al, [usbd_addr+bx]
+        call    print_hex8
+        mov     al, '/'
+        call    putc
+        mov     al, [ux_in]
+        ror     al, 1
+        or      al, [ux_ep]
+        call    print_hex8
+        mov     si, msg_usb_fail2
+        call    print
+        pop     ax
+        call    print_hex8
+        mov     si, msg_usb_got
+        call    print
+        mov     ax, [ux_actual]
+        call    print_dec
+        mov     eax, [ehci_tok]
+        or      eax, eax
+        jz      .end
+        mov     si, msg_usb_tok
+        call    print
+        mov     eax, [ehci_tok]
+        call    print_hex32
+.end:   mov     si, msg_crlf
+        call    print
+        popa
+.ret:   ret
+msg_xfer        db      '      xfer ', 0
+%endif
+
 print_usb_dev:
         push    si
         mov     si, msg_usbport
