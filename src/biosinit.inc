@@ -261,7 +261,15 @@ bd_cmd:
         call    packet_bounce
         cmp     al, XR_OK
         je      .ok
-        dec     byte [bm_try]
+        cmp     al, XR_CHECK            ; #12: REQUEST SENSE ends a pending
+        jne     .again                  ; UNIT ATTENTION (a UFI drive keeps
+        call    bd_cdb_clear            ; it and refuses every command,
+        mov     byte [cdb_buf], 03h     ; even INQUIRY, until then)
+        mov     byte [cdb_buf+4], 18
+        mov     ecx, 18
+        xor     dl, dl
+        call    packet_bounce
+.again: dec     byte [bm_try]
         jnz     .t
         stc
         ret
