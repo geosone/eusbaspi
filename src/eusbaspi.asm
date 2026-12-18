@@ -1078,7 +1078,7 @@ srb_ha_inquiry:
         mov     al, [es:si+SRB_Hdr_Rsvd+2]      ; bytes requested
         cmp     al, 2
         jb      .none
-        mov     word [es:si+HA_ExtFlags], HA_EXT_RESIDUAL
+        mov     word [es:si+HA_ExtFlags], HA_EXT_RESIDUAL | HA_EXT_FLOPPY
         mov     al, 2
         jmp     .ext
 .none:  xor     al, al
@@ -1131,8 +1131,23 @@ srb_disk_info:
         xor     ax, ax
         mov     [es:si+SRB_DriveFlags], ax      ; not an INT 13h drive
         mov     [es:si+SRB_Heads], ax
+        mov     [es:si+SRB_DiskClass], al
 %ifdef USB_BUILD
         call    bd_disk_info                    ; unless the BIOS has it
+        cmp     byte [dev_trans+bx], TR_USB     ; a USB floppy (UFI) or SFF-8070i
+        jne     .class                          ; drive (LS-120 and the like) is
+        push    bx                              ; a floppy-type drive, as the
+        add     bx, bx                          ; USB interface says
+        movzx   bx, byte [dev_port+bx]
+        mov     al, [usbd_sub+bx]
+        pop     bx
+        cmp     al, 04h
+        je      .floppy
+        cmp     al, 05h
+        jne     .class
+.floppy:
+        mov     byte [es:si+SRB_DiskClass], DISK_CLASS_FLOPPY
+.class:
 %endif
         mov     byte [es:si+SRB_Status], SS_COMP
 .out:   ret

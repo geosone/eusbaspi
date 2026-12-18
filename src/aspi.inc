@@ -19,6 +19,7 @@ HA_Unique               equ     2Ah     ; 16 bytes, adapter unique parameters
 HA_ExtFlags             equ     3Ah     ; word, only with the extended inquiry
                                         ; (SRB_Hdr_Rsvd = 55h AAh n 00h)
 HA_EXT_RESIDUAL         equ     0002h   ; residual byte count supported
+HA_EXT_FLOPPY           equ     0004h   ; GET DISK INFO: SRB_DiskClass
 
 ; --- SC_GET_DEV_TYPE (1) -----------------------------------------------------
 SRB_Target              equ     08h
@@ -47,6 +48,8 @@ SRB_DriveFlags          equ     0Ah
 SRB_Int13HDriveInfo     equ     0Bh
 SRB_Heads               equ     0Ch
 SRB_Sectors             equ     0Dh
+SRB_DiskClass           equ     0Eh     ; (reserved in ASPI) with HA_EXT_FLOPPY:
+DISK_CLASS_FLOPPY       equ     01h     ; a floppy-type drive (for ASPIFDD)
 
 ; --- command codes -----------------------------------------------------------
 SC_HA_INQUIRY           equ     00h
