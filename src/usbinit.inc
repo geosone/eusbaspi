@@ -2804,6 +2804,7 @@ usb_enum_device:
         je      .out
         mov     si, msg_usb_other
         call    print_usb_dev
+%ifndef XFERLOG                         ; (test builds: room for their log)
         mov     si, msg_cfgdump         ; its configuration descriptor
         call    print
         mov     si, [bounce_ptr]
@@ -2818,6 +2819,7 @@ usb_enum_device:
         call    print_hex8
         loop    .dump
 .dumped:
+%endif
         mov     si, msg_crlf
         jmp     print
 .fail:  mov     [enum_st], al
@@ -2934,6 +2936,13 @@ xfer_log:
         mov     si, msg_usb_tok
         call    print
         mov     eax, [ehci_tok]
+        call    print_hex32
+        mov     eax, [ehci_cur]         ; timeout: the QH's current qTD
+        or      eax, eax
+        jz      .end
+        mov     al, ' '
+        call    putc
+        mov     eax, [ehci_cur]
         call    print_hex32
 .end:   mov     si, msg_crlf
         call    print
@@ -3437,7 +3446,9 @@ msg_no_enable   db      ': device does not enable', 13, 10, 0
 eh_handed       db      0               ; EHCI gave a device to a companion
 msg_vidpid      db      ': USB device ', 0
 msg_usb_other   db      ' is not a bulk-only mass storage device', 13, 10, 0
+%ifndef XFERLOG
 msg_cfgdump     db      '    configuration:', 0
+%endif
 msg_usb_hid     db      ' is a HID device (for USBHID.SYS)', 13, 10, 0
 msg_usb_fail    db      ' does not answer (step ', 0
 msg_usb_fail2   db      ', status ', 0
@@ -3456,11 +3467,19 @@ enum_st         db      0
 msg_bar_high    db      ' BAR above 4 GB: load PCI4G.SYS', 13, 10, 0
 msg_hc_unused   db      ' not used (AMD-8111 erratum)', 13, 10, 0
 msg_xroute      db      'xHCI: Intel port routing ', 0
+%ifdef XFERLOG                          ; (test builds: room for their log)
+msg_xhci_skip   db      ' skipped (no /X)', 13, 10, 0
+%else
 msg_xhci_skip   db      ' skipped (/X takes it over; a USB keyboard or mouse on it', 13, 10
                 db      '    then only works again after a reboot)', 13, 10, 0
+%endif
 msg_xhci_one    db      '    too many xHCI controllers', 13, 10, 0
 msg_xhci_scr    db      '    needs scratchpad memory from XMS (HIMEM.SYS)', 13, 10, 0
+%ifdef XFERLOG
+msg_companion   db      ': FS/LS, to companion', 13, 10, 0
+%else
 msg_companion   db      ': full / low speed device, handed to the companion', 13, 10, 0
+%endif
 
 ;-----------------------------------------------------------------------------
 ; amis_install: with HID functions, take a free AMIS multiplex number and

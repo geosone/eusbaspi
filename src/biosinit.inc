@@ -36,7 +36,11 @@ msg_bd1         db      '  BIOS drive ', 0
 msg_bd2         db      'h is ID ', 0
 msg_bd3         db      ': INT 13h taken over', 13, 10, 0
 msg_bd3nd       db      ': INT 13h taken over (no DOS drive)', 13, 10, 0
+%ifdef XFERLOG                          ; (test builds: room for their log)
+msg_bdnobuf     db      '  loaded high: BIOS keeps its USB drives', 13, 10, 0
+%else
 msg_bdnobuf     db      '  loaded high: the BIOS keeps its USB drives (load low to take them)', 13, 10, 0
+%endif
 msg_bdamb       db      'h: more than one device fits, left to the BIOS', 13, 10, 0
 
 ; SI -> EAX = hash of the 512 bytes there

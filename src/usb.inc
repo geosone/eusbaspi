@@ -438,18 +438,21 @@ ohci_frame:
 usb_xfer:
 %ifdef XFERLOG
         mov     dword [ehci_tok], 0
+        mov     dword [ehci_cur], 0
         call    .run
         cmp     al, US_OK               ; the first failed transfer of a
         je      .hk                     ; command, for cmd_log
         cmp     byte [cl_fail], 0
         jne     .hk
-        push    ax
+        push    eax
         mov     [cl_fail], al
         mov     al, [ux_in]
         ror     al, 1
         or      al, [ux_ep]
         mov     [cl_fep], al
-        pop     ax
+        mov     eax, [ehci_tok]
+        mov     [cl_ftok], eax
+        pop     eax
 .hk:    cmp     word [.hook], 0         ; /V while initialising: failed
         je      .ret                    ; transfers shown (init code)
         call    [.hook]
@@ -920,6 +923,17 @@ ehci_xfer:
         call    wait_reg
         pop     bx
 
+%ifdef XFERLOG
+        cmp     byte [ux_res], US_TIMEOUT ; test builds: the QH overlay
+        jne     .nott                   ; (token, current qTD) of a timeout
+        mov     ax, UD_QH
+        call    ud_addr
+        mov     eax, [di+24]
+        mov     [ehci_tok], eax
+        mov     eax, [di+12]
+        mov     [ehci_cur], eax
+.nott:
+%endif
         ; results: stall / errors, bytes moved, bulk toggle
         mov     ax, UD_QTD
         call    ud_addr
@@ -963,6 +977,9 @@ ehci_xfer:
 
 ehci_last       dw      0
 ehci_tok        dd      0               ; token of a halted qTD
+%ifdef XFERLOG
+ehci_cur        dd      0               ; timeout: current qTD of the QH
+%endif
 
 ;-----------------------------------------------------------------------------
 ; UHCI transfer.  All 1024 frame list entries point to one queue head; a
@@ -2121,8 +2138,9 @@ usb_scsi:
 
 %ifdef XFERLOG
 ; test builds, /V: one line per command of a USB device BX, also after
-; init: "  cmd op rRR bNNNN iSSSS fEESS" (hex: result, bytes, CBI
-; interrupt status, the first failed transfer: endpoint and status)
+; init: "  cmd op rRR bNNNN iSSSS sKKAAQQ fEESS tTTTTTTTT" (hex: result,
+; bytes, CBI interrupt status, REQUEST SENSE: key byte, ASC, ASCQ; the
+; first failed transfer: endpoint, status and EHCI token)
 cmd_log:
         cmp     byte [cl_on], 0
         je      .ret
@@ -2139,21 +2157,32 @@ cmd_log:
         call    cl_print
         mov     ax, [x_xfer]
         call    cl_hex16
-        cmp     byte [usbd_proto+bx], 00h
-        jne     .noint
-        mov     si, cl_m4
+        cmp     byte [cdb_buf], 03h     ; REQUEST SENSE: key, ASC, ASCQ
+        jne     .nosns
+        mov     si, cl_m7
         call    cl_print
-        mov     ax, UD_CSW
-        call    ud_addr
-        mov     ax, [di]
+        mov     si, [bounce_ptr]
+        mov     al, [si+2]
+        call    cl_hex8
+        mov     ax, [si+12]
         xchg    al, ah
         call    cl_hex16
-.noint: cmp     byte [cl_fail], 0
+.nosns: cmp     byte [cl_fail], 0
         je      .end
         mov     si, cl_m5
         call    cl_print
         mov     ah, [cl_fep]
         mov     al, [cl_fail]
+        call    cl_hex16
+        mov     eax, [cl_ftok]          ; EHCI: its token
+        or      eax, eax
+        jz      .end
+        mov     al, 't'
+        call    cl_putc
+        mov     eax, [cl_ftok]
+        ror     eax, 16
+        call    cl_hex16
+        shr     eax, 16
         call    cl_hex16
 .end:   mov     si, cl_m6
         call    cl_print
@@ -2193,12 +2222,13 @@ cl_putc:
 cl_m1   db      '  cmd ', 0
 cl_m2   db      ' r', 0
 cl_m3   db      ' b', 0
-cl_m4   db      ' i', 0
 cl_m5   db      ' f', 0
 cl_m6   db      13, 10, 0
+cl_m7   db      ' s', 0
 cl_on   db      0
 cl_fail db      0
 cl_fep  db      0
+cl_ftok dd      0
 %endif
 
 ; CBI status from the interrupt endpoint of device BX -> x_res
