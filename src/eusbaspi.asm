@@ -61,6 +61,7 @@ DMA_USED        equ     0B00h
 DMA_RESERVE     equ     7000h           ; (test build: room for its code)
 %else
 DMA_RESERVE     equ     8000h           ; 7 pages (usb.inc) + 4 KB alignment
+%define STACK_IN_DMA                    ; the stack in the alignment slack
 %endif
 %else
 DMA_RESERVE     equ     DMA_USED + 800h ; including alignment slack
@@ -244,6 +245,12 @@ prev_count      db      0               ; its host adapters = our HA number
 in_aspi         db      0
 opt_rmb         db      0               ; /RMB
 old_ss          dw      0
+%ifdef STACK_IN_DMA
+stack_ptr       dw      0               ; top of our stack (set at init)
+dma_limit       dw      DMA_RESERVE     ; end of the DMA pages in dma_area
+%else
+stack_ptr       dw      stack_top
+%endif
 old_sp          dw      0
 srb_ptr         dd      0
 post_ptr        dd      0
@@ -775,7 +782,7 @@ aspi_entry:
         mov     [old_sp], sp
         mov     ax, cs                  ; (AL was overwritten with the HA id)
         mov     ss, ax
-        mov     sp, stack_top
+        mov     sp, [stack_ptr]
         push    dx
         popf
 .nested:
@@ -2210,9 +2217,10 @@ cd_wake:
 ; Stack and DMA area
 ;-----------------------------------------------------------------------------
                 align   16
+%ifndef STACK_IN_DMA
 stack_bottom:   times STACK_SIZE db 0
 stack_top:
-
+%endif
 dma_area:       times DMA_RESERVE db 0
 
 resident_end:
@@ -2747,9 +2755,18 @@ init:
         mov     ax, [ud_base]
         add     ax, [ud_next]
         cmp     byte [hot_slots], 0     ; hot plug: all DMA pages, its code
-        je      .rqend
+        je      .nohot
         mov     ax, hot_end
         mov     byte [hot_active], 1
+%ifdef STACK_IN_DMA
+        jmp     .rqend
+.nohot: cmp     word [dma_limit], DMA_RESERVE
+        je      .rqend                  ; the stack is before the pages,
+        add     ax, STACK_SIZE          ;   else now right after the last
+        mov     [stack_ptr], ax         ;   one in use
+%else
+.nohot:
+%endif
 .rqend: mov     [es:bx+RQ_END], ax
         cmp     byte [opt_verbose], 0
         je      .sized

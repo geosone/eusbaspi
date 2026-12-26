@@ -48,7 +48,11 @@ alloc_page:
         sub     cx, dma_area
         add     cx, ax
         add     cx, 1000h
+%ifdef STACK_IN_DMA
+        cmp     cx, [dma_limit]
+%else
         cmp     cx, DMA_RESERVE
+%endif
         ja      .full
         add     word [ud_next], 1000h
         push    ax
@@ -86,6 +90,20 @@ usb_setup_dma:
         add     ax, dma_area
         mov     [ud_base], ax
         mov     bx, ax
+%ifdef STACK_IN_DMA
+        ; the 4 KB of slack around the pages hold the stack: before them
+        ; when 2 KB are there, else after the last page (the pages end
+        ; 2 KB earlier; at the end of init the stack goes right after the
+        ; last page in use)
+        sub     ax, dma_area
+        cmp     ax, STACK_SIZE
+        jb      .stend
+        mov     word [stack_ptr], dma_area + STACK_SIZE
+        jmp     .st
+.stend: mov     word [stack_ptr], dma_area + DMA_RESERVE
+        mov     word [dma_limit], DMA_RESERVE - STACK_SIZE
+.st:
+%endif
 
         lea     di, [bx+UD_BOUNCE]      ; clear everything
         mov     cx, UD_USED / 2
@@ -227,6 +245,7 @@ usb_init_type:
 ;-----------------------------------------------------------------------------
 usb_stop_all:
         pushad
+        mov     byte [ehci_rhc], 0FFh   ; (the EHCI schedules go off)
         xor     bx, bx
 .hc:    cmp     bl, [usb_hc_count]
         jae     .xms
