@@ -237,6 +237,7 @@ usb_hc_count    db      0
 hc_type         times USB_MAX_HC db 0
 hc_base         times USB_MAX_HC dd 0   ; register base (MMIO or I/O port)
 hc_bdf          times USB_MAX_HC dw 0
+hc_ring         times USB_MAX_HC db 0   ; EHCI: bulk ring (see ehci_ring)
 cur_hc          db      0FFh
 
 usbd_count      db      0
@@ -741,6 +742,9 @@ ehci_xfer:
         je      .slow
         cmp     byte [usbd_speed+bx], 2
         jne     .slow
+        movzx   si, byte [cur_hc]       ; only where it is known to work
+        cmp     byte [hc_ring+si], 0
+        je      .slow
         call    ehci_ring
         jc      .slow
         mov     ax, UDR_QHO
@@ -1009,7 +1013,11 @@ ehci_clr:
 ; transfer: an NEC uPD720101 card took about 1 ms for each switch, with
 ; 4 KB per transfer a tenth of the speed (#13).  The ring is taken out
 ; (schedule off) for a control transfer, another device or controller, and
-; after a failed transfer.
+; after a failed transfer.  Only on the NEC (hc_ring): the VIA EHCI
+; 1106:3104 now and then did not see the new next qTD pointer (with a hub
+; on the controller often), nor a waiting qTD set active, and the
+; transfer timed out (#13); every other EHCI keeps switching the schedule
+; for each transfer as before 0.20.
 ;-----------------------------------------------------------------------------
 ; device BX on the selected controller: ring there, or built and started.
 ; CF if it did not start.

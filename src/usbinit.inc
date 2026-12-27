@@ -484,6 +484,14 @@ usb_found_hc:
         pop     ecx
 .store: mov     al, [new_hc_type]
         mov     [hc_type+bx], al
+        cmp     al, HC_EHCI             ; the EHCI bulk ring: NEC uPD720101
+        jne     .noring
+%ifndef RINGALL                         ; (test builds: on every EHCI)
+        cmp     dword [pci_vendev], 00E01033h
+        jne     .noring
+%endif
+        mov     byte [hc_ring+bx], 1
+.noring:
         mov     di, bx
         add     di, di
         mov     ax, [pci_bdf]
