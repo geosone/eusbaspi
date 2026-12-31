@@ -2042,6 +2042,32 @@ hub_port:
 .out:   mov     byte [enum_mode], 0     ; (a hub_port around restores its own)
         ret
 
+; #11: device BX full or low speed behind a hub (its requests pass a
+; hub's transaction translator)?  CF if so
+tt_slow:
+        cmp     byte [usbd_tier+bx], 0
+        je      .no
+        cmp     byte [usbd_speed+bx], 2
+        jae     .no
+        stc
+        ret
+.no:    clc
+        ret
+
+; #11: such a device gets a pause of at least one tick (55 ms) before a
+; request while it is set up: behind a high speed hub the next request
+; follows within microseconds, and a Y-E Data USB floppy then answers
+; descriptors with nothing and takes no command after SET_CONFIGURATION.
+; (All registers kept.)
+tt_pause:
+        call    tt_slow
+        jnc     .r
+        push    bx
+        mov     bx, 1
+        call    delay_ticks
+        pop     bx
+.r:     ret
+
 ; port [hub_cur] of hub BX: reset -> AX = port status, CF if not enabled
 hub_reset:
         mov     ax, 0323h               ; SET_FEATURE(PORT_RESET)
@@ -2662,7 +2688,10 @@ usb_enum_device:
 
 .setaddr:
         cmp     byte [enum_mode], 2     ; #11: port reset again first
-        jne     .sa
+        je      .rs
+        call    tt_slow                 ; (full / low speed behind a hub:
+        jnc     .sa                     ;   always, as Windows and Linux)
+.rs:
         push    bx
         movzx   bx, byte [enum_hub]
         call    hub_reset
@@ -2744,9 +2773,12 @@ usb_enum_device:
         mov     ax, 0900h
         xor     cx, cx
         xor     si, si
+        call    tt_pause
         call    usb_control
         cmp     al, US_OK
         jne     .fail
+        call    tt_pause                ; #11: time to configure itself
+        call    tt_pause
         mov     byte [usbd_togin+bx], 0
         mov     byte [usbd_togout+bx], 0
 
@@ -2905,6 +2937,7 @@ print_fail:
 ; ends without data leaves the previous one in the buffer (#11: a split
 ; transaction on VIA EHCI), status 04 then.
 enum_ctl:
+        call    tt_pause                ; #11
         mov     byte [enum_try], 3
 .again: pusha
         mov     di, [bounce_ptr]        ; no answer: no valid type there
