@@ -2306,6 +2306,7 @@ ehci_init:
         call    reg_wr
         mov     bx, 1
         call    delay_ticks
+        call    ehci_own_qh
 
         ; port power, then each port
         movzx   cx, byte [ehci_hcs]
@@ -2346,6 +2347,40 @@ ehci_init:
         jne     .done
         mov     si, msg_hc_dead
         jmp     print
+
+; the second and every further EHCI: its own QH and qTDs (see eq_set),
+; blocks of one page taken when the first of them is set up; with no page
+; left it shares UD_QH as before
+EQ_BLOCK        equ     UD_QTD + 3 * EHCI_QTD - UD_QH
+ehci_own_qh:
+        pushad
+        mov     al, [eq_nhc]
+        inc     byte [eq_nhc]
+        or      al, al
+        jz      .r                      ; the first: UD_QH
+        cmp     word [eq_left], 0
+        jne     .take
+        call    alloc_page
+        jc      .r
+        mov     [eq_noff], ax
+        mov     [eq_nphys], edx
+        mov     word [eq_left], 1000h / EQ_BLOCK
+.take:  movzx   bx, byte [init_hc]
+        add     bx, bx
+        mov     ax, [eq_noff]
+        mov     [hc_qh+bx], ax
+        add     bx, bx
+        mov     eax, [eq_nphys]
+        mov     [hc_qhp+bx], eax
+        add     word [eq_noff], EQ_BLOCK
+        add     dword [eq_nphys], EQ_BLOCK
+        dec     word [eq_left]
+.r:     popad
+        ret
+eq_nhc          db      0
+eq_left         dw      0
+eq_noff         dw      0
+eq_nphys        dd      0
 
 ; AX = PORTSC register of port SI
 ehci_portreg:

@@ -238,6 +238,8 @@ hc_type         times USB_MAX_HC db 0
 hc_base         times USB_MAX_HC dd 0   ; register base (MMIO or I/O port)
 hc_bdf          times USB_MAX_HC dw 0
 hc_ring         times USB_MAX_HC db 0   ; EHCI: bulk ring (see ehci_ring)
+hc_qh           times USB_MAX_HC dw 0   ; EHCI: own QH + qTDs (from ud_base;
+hc_qhp          times USB_MAX_HC dd 0   ;   0: UD_QH), its physical address
 cur_hc          db      0FFh
 
 usbd_count      db      0
@@ -737,7 +739,7 @@ ehci_xfer:
         pushad
         mov     word [ux_actual], 0
         movzx   bx, byte [ux_dev]
-        mov     word [ehci_q], UD_QH
+        mov     word [ehci_q], 0        ; the controller's own QH
         cmp     byte [ux_ep], 0         ; high speed bulk: on the ring
         je      .slow
         cmp     byte [usbd_speed+bx], 2
@@ -752,15 +754,17 @@ ehci_xfer:
         je      .fq
         mov     ax, UDR_QHI
 .fq:    mov     [ehci_q], ax
-        add     ax, UD_QTD - UD_QH
-        call    ud_addr
+        call    eq_set
+        mov     ax, UD_QTD - UD_QH
+        call    eq_addr
         mov     esi, eax                ; physical address of qTD0
         mov     cx, 3 * EHCI_QTD / 4
         call    ehci_clr
         jmp     .bulk
 .slow:  call    ehci_ring_stop
-        mov     ax, UD_QH               ; clear QH and qTDs
-        call    ud_addr
+        call    eq_set
+        xor     ax, ax                  ; clear QH and qTDs
+        call    eq_addr
         mov     ebp, eax                ; physical address of the QH
         mov     cx, (UD_QTD + 3 * EHCI_QTD - UD_QH) / 4
         call    ehci_clr
@@ -771,15 +775,15 @@ ehci_xfer:
         mov     [di], eax
         call    ehci_qh_fill
         or      byte [di+5], 80h        ; head of the list
-        mov     ax, UD_QTD
+        mov     ax, UD_QTD - UD_QH
         push    di
-        call    ud_addr
+        call    eq_addr
         pop     di
         mov     esi, eax                ; physical address of qTD0
         mov     [di+16], eax            ; overlay: next qTD
 
-        mov     ax, UD_QTD
-        call    ud_addr                 ; DI = qTD0
+        mov     ax, UD_QTD - UD_QH
+        call    eq_addr                 ; DI = qTD0
         cmp     byte [ux_ep], 0
         jne     .bulk
 
@@ -842,19 +846,18 @@ ehci_xfer:
         mov     [di+12], eax
         mov     word [ehci_last], 0
 
-.run:   cmp     word [ehci_q], UD_QH
+.run:   cmp     word [ehci_q], 0
         je      .srun
-        mov     ax, [ehci_q]            ; ring: the QH takes the qTD
-        call    ud_addr
+        xor     ax, ax                  ; ring: the QH takes the qTD
+        call    eq_addr
         mov     [di+16], esi
         jmp     .prun
 .srun:  ; the QH is the whole async schedule while the transfer runs
         mov     ecx, ebp
         call    ehci_async
 
-.prun:  mov     ax, [ehci_q]
-        add     ax, UD_QTD - UD_QH
-        call    ud_addr
+.prun:  mov     ax, UD_QTD - UD_QH
+        call    eq_addr
         add     di, [ehci_last]         ; last qTD of the transfer
         mov     ecx, [tmo_ticks]
         cmp     byte [ux_ep], 0
@@ -868,8 +871,8 @@ ehci_xfer:
         test    dword [di+8], QT_ACTIVE
         jz      .done
         push    di                      ; halted on the way?
-        mov     ax, [ehci_q]
-        call    ud_addr
+        xor     ax, ax
+        call    eq_addr
         test    dword [di+24], QT_HALTED
         pop     di
         jnz     .halted
@@ -890,7 +893,7 @@ ehci_xfer:
         popf
         mov     byte [ux_res], US_OK
 
-.stop:  cmp     word [ehci_q], UD_QH    ; (the ring stays)
+.stop:  cmp     word [ehci_q], 0        ; (the ring stays)
         jne     .kept
         xor     ecx, ecx                ; schedule off again
         call    ehci_async
@@ -898,8 +901,8 @@ ehci_xfer:
 %ifdef XFERLOG
         cmp     byte [ux_res], US_TIMEOUT ; test builds: the QH overlay
         jne     .nott                   ; (token, current qTD) of a timeout
-        mov     ax, [ehci_q]
-        call    ud_addr
+        xor     ax, ax
+        call    eq_addr
         mov     eax, [di+24]
         mov     [ehci_tok], eax
         mov     eax, [di+12]
@@ -907,9 +910,8 @@ ehci_xfer:
 .nott:
 %endif
         ; results: stall / errors, bytes moved, bulk toggle
-        mov     ax, [ehci_q]
-        add     ax, UD_QTD - UD_QH
-        call    ud_addr
+        mov     ax, UD_QTD - UD_QH
+        call    eq_addr
         mov     cx, 3
 .qtd:   mov     eax, [di+8]
         test    eax, QT_HALTED
@@ -944,7 +946,7 @@ ehci_xfer:
 .togo:  mov     [usbd_togout+bx], al
 .next:  add     di, EHCI_QTD
         loop    .qtd
-        cmp     word [ehci_q], UD_QH    ; ring: out after a failure
+        cmp     word [ehci_q], 0        ; ring: out after a failure
         je      .ret
         cmp     byte [ux_res], US_OK
         je      .ret
@@ -952,6 +954,46 @@ ehci_xfer:
 .ret:   popad
         mov     al, [ux_res]
         ret
+
+; the block of this transfer: a ring QH (ehci_q), else the controller's own
+; QH and qTDs.  Each EHCI has its own, as a controller could still write a
+; qTD back after its schedule was off: with a hub on an NEC card polled
+; for /H, the stick on the VIA EHCI then found the hub's failed SETUP in
+; its qTD (#14).  (EAX)
+eq_set:
+        push    bx
+        mov     ax, [ehci_q]
+        or      ax, ax
+        jnz     .ud
+        movzx   bx, byte [cur_hc]
+        add     bx, bx
+        mov     ax, [hc_qh+bx]
+        or      ax, ax
+        jnz     .own
+        mov     ax, UD_QH
+.ud:    mov     [eq_off], ax
+        movzx   eax, ax
+        sub     eax, UD_HCCA
+        add     eax, [phys_ud]
+        jmp     .out
+.own:   mov     [eq_off], ax
+        add     bx, bx
+        mov     eax, [hc_qhp+bx]
+.out:   mov     [eq_phys], eax
+        pop     bx
+        ret
+
+; AX = offset in the block of this transfer -> DI, EAX = physical address
+eq_addr:
+        movzx   eax, ax
+        mov     di, [ud_base]
+        add     di, [eq_off]
+        add     di, ax
+        add     eax, [eq_phys]
+        ret
+
+eq_off          dw      UD_QH
+eq_phys         dd      0
 
 ; QH at DI: endpoint characteristics and capabilities from device BX,
 ; ux_ep, ux_in; overlay without a qTD
@@ -1112,7 +1154,7 @@ ehci_async:
 
 ehci_rhc        db      0FFh            ; controller of the running ring
 ehci_rdev       db      0               ; its device
-ehci_q          dw      UD_QH           ; QH of this transfer
+ehci_q          dw      0               ; ring QH of this transfer, 0: none
 ehci_last       dw      0
 ehci_tok        dd      0               ; token of a halted qTD
 %ifdef XFERLOG
