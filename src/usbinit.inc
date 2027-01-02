@@ -3484,9 +3484,22 @@ usb_add_target:
 ; 05/20, typical for ATAPI devices behind a USB bridge) or never answers it,
 ; MODE SENSE/SELECT(6) are translated to their 10 byte forms.  CD/DVD drives
 ; get the 10 byte forms without asking, as from Linux and Windows: some USB
-; CD firmware (SMI 3255/3257) hangs on the 6 byte ones
+; CD firmware (SMI 3255/3257) hangs on the 6 byte ones.  So do UFI and
+; SFF-8070i drives (USB floppies, LS-120), whose command sets have only the
+; 10 byte forms, as with Linux: a Generic USB-FDD 08EC:0822 took the 6 byte
+; form for a 10 byte one without a length, sent all of its mode data, and
+; after that babble repeated the packet for every later command (#15)
 probe_mode6:
         cmp     byte [dev_type+bx], 5
+        je      .set
+        push    bx
+        add     bx, bx
+        movzx   bx, byte [dev_port+bx]
+        mov     al, [usbd_sub+bx]
+        pop     bx
+        cmp     al, 04h                 ; UFI
+        je      .set
+        cmp     al, 05h                 ; SFF-8070i
         je      .set
         call    .clear
         mov     byte [cdb_buf], SCSI_MODE_SENSE6
